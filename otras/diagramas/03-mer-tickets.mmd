@@ -1,0 +1,73 @@
+---
+title: MER — base de datos del Servicio de Tickets (tickets_db)
+---
+erDiagram
+  EMPRESA ||--o{ USER : "agrupa"
+  EMPRESA ||--o{ TICKET : "es dueña de"
+  USER ||--o{ TICKET : "crea (creatorId)"
+  USER |o--o{ TICKET : "atiende (assignedToId)"
+  USER |o--o{ TICKET : "solicita (usuarioSolicitanteId)"
+  TICKET ||--o{ TICKET_HISTORY : "registra"
+  USER |o--o{ TICKET_HISTORY : "actualiza"
+  USER ||--o{ NOTIFICATION : "recibe"
+  TICKET |o--o{ NOTIFICATION : "origina"
+  EMPRESA {
+    int id PK
+    varchar razonSocial
+    varchar ruc UK "11 dígitos"
+    varchar telefono
+    varchar correoContacto
+    varchar logo "nullable"
+  }
+  USER {
+    int id PK
+    varchar username UK
+    varchar email UK
+    varchar password "bcrypt"
+    varchar role "super-admi|admin|ti|user"
+    int empresaId FK
+    boolean isActive
+  }
+  TICKET {
+    int id PK
+    varchar title
+    text description
+    varchar status "no iniciado|asignado|en proceso|resuelto|completado"
+    varchar prioridad "muy_bajo..muy_alta"
+    varchar tipo "incidencia|requerimiento|consulta"
+    text categoria
+    int empresaId FK
+    int creatorId FK
+    int assignedToId FK "nullable"
+    int usuarioSolicitanteId FK "nullable"
+    varchar activoSerie "ref. lógica a Clientes y Activos"
+    varchar servicioCodigo "ref. lógica a Clientes y Activos"
+    json archivoNombre
+    boolean confirmadoPorUsuario
+    boolean rechazadoPorUsuario
+    int slaTotalMinutos
+    timestamptz deadlineAt
+    timestamptz createdAt
+    timestamptz startedAt
+  }
+  TICKET_HISTORY {
+    int id PK
+    int ticketId FK
+    int actualizadoPorId FK
+    varchar statusAnterior
+    varchar statusNuevo
+    varchar prioridadAnterior
+    varchar prioridadNueva
+    text mensaje
+    json adjuntoNombre
+    timestamptz fecha
+  }
+  NOTIFICATION {
+    int id PK
+    int userid FK
+    int ticketid FK
+    varchar type
+    text message
+    boolean isRead
+    timestamptz createdAt
+  }

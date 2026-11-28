@@ -1,0 +1,2 @@
+# Claves de sesión TLS de la captura (npm run wireshark -- --guardar-claves): no se suben
+claves-tls.log

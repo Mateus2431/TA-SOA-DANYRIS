@@ -1,0 +1,64 @@
+---
+title: MER — base de datos del Servicio de Clientes y Activos (activos_db)
+---
+erDiagram
+  CLIENTE ||--o{ ACTIVO : "posee"
+  CLIENTE ||--o{ SERVICIO : "contrata"
+  PROVEEDOR |o--o{ ACTIVO : "suministra"
+  ACTIVO |o--o{ GARANTIA : "cubierto por"
+  SERVICIO |o--o{ GARANTIA : "cubierto por"
+  CLIENTE {
+    varchar ruc PK "11 dígitos (identificador común)"
+    varchar razonSocial
+    varchar direccion
+    varchar contactoNombre
+    varchar contactoEmail
+    varchar contactoTelefono
+  }
+  PROVEEDOR {
+    varchar ruc PK
+    varchar razonSocial
+    varchar contactoEmail
+    varchar telefono
+  }
+  ACTIVO {
+    varchar serie PK "n.° de serie normalizado"
+    varchar tipo "LAPTOP|DESKTOP|IMPRESORA|..."
+    varchar marca
+    varchar modelo
+    varchar clienteRuc FK
+    varchar proveedorRuc FK "nullable"
+    date fechaVenta
+    varchar comprobante
+    varchar observaciones
+  }
+  SERVICIO {
+    varchar codigo PK
+    varchar nombre
+    varchar tipo "DESARROLLO_WEB|REDES|SOPORTE_TECNICO|OTRO"
+    varchar clienteRuc FK
+    date fechaInicio
+    date fechaFin
+    varchar estado "ACTIVO|FINALIZADO|SUSPENDIDO"
+  }
+  GARANTIA {
+    int id PK
+    varchar activoSerie FK "uno de los dos"
+    varchar servicioCodigo FK "uno de los dos"
+    varchar origen "VENTA|PROVEEDOR|CONTRATO"
+    date fechaInicio
+    date fechaFin
+    varchar cobertura
+  }
+  IMPORTACION {
+    uuid id PK
+    varchar tipo "clientes|proveedores|activos|servicios|garantias"
+    varchar archivoNombre
+    varchar estado "PENDIENTE|PROCESANDO|COMPLETADA|FALLIDA"
+    int totalFilas
+    int insertadas
+    int actualizadas
+    int rechazadas
+    jsonb errores "fila, campo, mensaje"
+    varchar creadoPor
+  }

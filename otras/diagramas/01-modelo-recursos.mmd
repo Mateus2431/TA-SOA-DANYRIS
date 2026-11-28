@@ -1,0 +1,108 @@
+---
+title: Modelo de recursos de la API REST v1 (Avance 4)
+---
+classDiagram
+  direction LR
+  namespace ServicioDeTickets {
+    class Empresa {
+      «recurso» /empresas/⟨empresaId⟩
+      id: integer
+      razonSocial, ruc, telefono
+      correoContacto, logo
+    }
+    class Usuario {
+      «recurso» /usuarios/⟨usuarioId⟩
+      id: integer
+      username, email
+      role: super-admi | admin | ti | user
+      isActive: boolean
+    }
+    class Ticket {
+      «recurso» /tickets/⟨ticketId⟩
+      id: integer
+      title, description
+      status, prioridad, tipo, categoria
+      activoSerie, servicioCodigo
+      SLA (slaStartAt … deadlineAt)
+    }
+    class Historial {
+      «subrecurso» /tickets/⟨id⟩/historial
+      statusAnterior → statusNuevo
+      prioridadAnterior → prioridadNueva
+      mensaje, adjuntoNombre[], fecha
+    }
+    class Estado {
+      «subrecurso» /tickets/⟨id⟩/estado
+    }
+    class Asignacion {
+      «subrecurso» /tickets/⟨id⟩/asignacion
+    }
+    class Conformidad {
+      «subrecurso» /tickets/⟨id⟩/conformidad
+    }
+    class Comentario {
+      «subrecurso» /tickets/⟨id⟩/comentarios
+    }
+    class Notificacion {
+      «recurso» /notificaciones/⟨id⟩
+      type, message, read
+    }
+  }
+  namespace ServicioDeClientesYActivos {
+    class Cliente {
+      «recurso» /clientes/⟨ruc⟩
+      ruc: string(11)
+      razonSocial, direccion, contacto
+    }
+    class Proveedor {
+      «recurso» /proveedores/⟨ruc⟩
+      ruc, razonSocial
+    }
+    class Activo {
+      «recurso» /activos/⟨serie⟩
+      serie, tipo, marca, modelo
+      fechaVenta, comprobante
+    }
+    class Servicio {
+      «recurso» /servicios/⟨codigo⟩
+      codigo, nombre, tipo, estado
+      fechaInicio, fechaFin
+    }
+    class Garantia {
+      «recurso» /garantias/⟨garantiaId⟩
+      origen, fechaInicio, fechaFin, cobertura
+    }
+    class ConsultaGarantia {
+      «subrecurso calculado»
+      /activos/⟨serie⟩/garantia?fecha=
+      /servicios/⟨codigo⟩/garantia?fecha=
+      enGarantia, diasRestantes
+    }
+    class Importacion {
+      «recurso» /importaciones/⟨id⟩
+      tipo, estado, totalFilas
+      insertadas, actualizadas, rechazadas
+      errores[fila, campo, mensaje]
+    }
+  }
+  Empresa "1" --> "*" Usuario : agrupa
+  Empresa "1" --> "*" Ticket : es dueña (multiempresa)
+  Usuario "1" --> "*" Ticket : crea / solicita
+  Usuario "0..1" --> "*" Ticket : atiende (agente TI)
+  Ticket "1" *-- "*" Historial
+  Ticket ..> Estado
+  Ticket ..> Asignacion
+  Ticket ..> Conformidad
+  Ticket ..> Comentario
+  Usuario "1" --> "*" Notificacion
+  Notificacion "*" --> "0..1" Ticket
+  Cliente "1" --> "*" Activo
+  Cliente "1" --> "*" Servicio
+  Proveedor "0..1" --> "*" Activo
+  Activo "1" --> "*" Garantia
+  Servicio "1" --> "*" Garantia
+  Activo ..> ConsultaGarantia
+  Servicio ..> ConsultaGarantia
+  Empresa ..> Cliente : mismo RUC (identificador común)
+  Ticket ..> Activo : activoSerie (vínculo entre servicios)
+  Ticket ..> Servicio : servicioCodigo

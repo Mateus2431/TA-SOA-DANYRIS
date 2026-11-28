@@ -1,0 +1,36 @@
+---
+title: Monitoreo de seguridad con Wazuh 4.14.10 (perfil "monitoreo") — de los registros a la alerta
+---
+flowchart LR
+  subgraph FUENTES["Registros de DANYRIS (volúmenes registros-*, solo lectura para Wazuh)"]
+    G["Gateway<br/>accesos.log (JSON)<br/>estado, ruta, ip, usuarioId"]
+    T["Servicio de Tickets<br/>seguridad.log (JSON)<br/>malware, integridad, antivirus"]
+    KP["Keycloak público<br/>accesos.log (JSON)<br/>rutas bloqueadas"]
+    K["Keycloak<br/>keycloak.log (texto)<br/>LOGIN, LOGIN_ERROR, bloqueos, cambios"]
+    P["PostgreSQL tickets_db<br/>postgresql.json (jsonlog)<br/>DANYRIS-AUDITORIA, DDL"]
+  end
+  subgraph MANAGER["Wazuh manager"]
+    LC["logcollector<br/>(localfile)"]
+    DEC["Decodificadores<br/>JSON integrado · danyris-keycloak"]
+    REG["Reglas danyris_rules.xml<br/>base nivel 3 (noalert) → detección"]
+  end
+  subgraph REGLAS["Detección (nivel)"]
+    R1["100101-100108 API: 401/403/429, ráfagas, adjunto alterado (5-12)"]
+    R2["100111-100113 malware, integridad, antivirus caído (8-12)"]
+    R3["100121-100127 inicios de sesión, fuerza bruta, bloqueo, cambios admin (3-10)"]
+    R4["100131-100133 historial de auditoría (5-13)"]
+    R5["100141-100142 consola de Keycloak desde la red (8-10)"]
+  end
+  G --> LC
+  T --> LC
+  KP --> LC
+  K --> LC
+  P --> LC
+  LC --> DEC --> REG
+  REG --> R1 & R2 & R3 & R4 & R5
+  R1 & R2 & R3 & R4 & R5 --> FB["Filebeat (TLS + certificado)"] --> IDX[("Indexador<br/>wazuh-alerts-*")]
+  IDX --> DB["Dashboard<br/>https://localhost:5601"]
+  IDX --> INF["npm run wazuh:alertas<br/>informe-alertas.md"]
+  SIM["npm run wazuh:simular<br/>(eventos de la Tabla 43)"] -.-> G & T & KP & K & P
+  classDef seg fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  class R1,R2,R3,R4,R5 seg

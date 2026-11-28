@@ -1,0 +1,29 @@
+# Escenario "antes del bastionado" para la prueba con Nmap (Tabla 43, actividad A19). SOLO LABORATORIO.
+#
+#   docker compose -f docker-compose.yml -f monitoreo/compose.sin-bastionado.yml up -d
+#   npm run nmap -- --etiqueta antes
+#   docker compose up -d                      ← vuelve a la configuración bastionada
+#   npm run nmap -- --etiqueta despues        ← el informe compara ambos escaneos
+#
+# Reproduce la exposición típica previa a los controles: Keycloak publicado directamente (con la consola
+# /admin), los redireccionadores HTTP 3000/4000 y las bases de datos escuchando en todas las interfaces.
+services:
+  keycloak:
+    ports: !override
+      - "8443:8443"
+  keycloak-publico:
+    ports: !reset []
+  gateway:
+    ports: !override
+      - "3443:3443"
+      - "3000:3000"
+  frontend:
+    ports: !override
+      - "4443:4443"
+      - "4000:4000"
+  db-tickets:
+    ports: !override
+      - "5433:5432"
+  db-activos:
+    ports: !override
+      - "5434:5432"

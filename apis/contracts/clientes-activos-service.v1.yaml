@@ -1,0 +1,1506 @@
+openapi: 3.1.0
+info:
+  title: Danyris · Servicio de Clientes y Activos
+  version: 1.0.0
+  summary: Clientes (RUC), proveedores, equipos (número de serie), servicios contratados, garantías y cargas por lotes.
+  description: |
+    Contrato del **Servicio de Clientes y Activos**. Normaliza la información que hoy está repartida entre las hojas
+    de cálculo de Ventas, Logística y Administración, usando identificadores comunes:
+    - el **RUC** identifica a cada cliente y proveedor;
+    - el **número de serie** identifica a cada equipo;
+    - el **código de servicio** identifica a cada servicio contratado.
+
+    **Reglas de acceso**
+    - `super-admi` (administrador de la plataforma) gestiona todos los recursos y las importaciones.
+    - `admin`, `ti` y `user` solo **consultan** los recursos asociados al RUC de su empresa (el RUC viaja en el JWT).
+      Un recurso de otro cliente responde **404**.
+
+    Comparte con el Servicio de Tickets las convenciones de versionamiento (`/api/v1`), formato de respuesta
+    (`data` + `meta`), errores RFC 9457 y cabecera `X-Request-Id`.
+servers:
+  - url: https://localhost:3443/api/v1
+    description: A través del API Gateway (HTTPS, uso normal de los consumidores)
+  - url: https://clientes-activos-service:3002/api/v1
+    description: Servicio de clientes y activos directo (HTTPS, solo red interna de Docker)
+tags:
+  - name: Clientes
+    description: Empresas cliente identificadas por su RUC.
+  - name: Proveedores
+    description: Proveedores de los equipos, identificados por su RUC.
+  - name: Activos
+    description: Equipos vendidos o instalados, identificados por número de serie.
+  - name: Servicios contratados
+    description: Servicios contratados por los clientes (desarrollo web, redes, soporte).
+  - name: Garantías
+    description: Garantías de equipos y servicios, y consulta de su vigencia.
+  - name: Importaciones
+    description: Carga por lotes de archivos CSV/XLSX exportados por las áreas.
+  - name: Monitoreo
+    description: Verificación de salud del servicio.
+security:
+  - bearerAuth: []
+  - keycloak: [openid]
+
+paths:
+  /clientes:
+    get:
+      tags: [Clientes]
+      operationId: listarClientes
+      summary: Listar clientes
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: q
+          in: query
+          description: Busca por razón social o RUC.
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Página de clientes.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaClientes' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    post:
+      tags: [Clientes]
+      operationId: crearCliente
+      summary: Registrar un cliente
+      description: Solo `super-admi`.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClienteCrear' }
+      responses:
+        '201':
+          description: Cliente creado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaCliente' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /clientes/{ruc}:
+    parameters:
+      - $ref: '#/components/parameters/RucPath'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Clientes]
+      operationId: obtenerCliente
+      summary: Consultar un cliente por RUC
+      responses:
+        '200':
+          description: Cliente encontrado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaCliente' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    patch:
+      tags: [Clientes]
+      operationId: actualizarCliente
+      summary: Actualizar un cliente
+      description: Solo `super-admi`. El RUC no se modifica.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClienteActualizar' }
+      responses:
+        '200':
+          description: Cliente actualizado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaCliente' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    delete:
+      tags: [Clientes]
+      operationId: eliminarCliente
+      summary: Eliminar un cliente
+      description: Solo `super-admi`. Si tiene activos o servicios registrados responde 409.
+      responses:
+        '204':
+          description: Cliente eliminado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /clientes/{ruc}/activos:
+    parameters:
+      - $ref: '#/components/parameters/RucPath'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Limit'
+    get:
+      tags: [Clientes, Activos]
+      operationId: listarActivosDeCliente
+      summary: Listar los equipos de un cliente
+      responses:
+        '200':
+          description: Página de activos del cliente.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaActivos' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /clientes/{ruc}/servicios:
+    parameters:
+      - $ref: '#/components/parameters/RucPath'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Limit'
+    get:
+      tags: [Clientes, Servicios contratados]
+      operationId: listarServiciosDeCliente
+      summary: Listar los servicios contratados por un cliente
+      responses:
+        '200':
+          description: Página de servicios del cliente.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaServicios' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /proveedores:
+    get:
+      tags: [Proveedores]
+      operationId: listarProveedores
+      summary: Listar proveedores
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Página de proveedores.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaProveedores' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    post:
+      tags: [Proveedores]
+      operationId: crearProveedor
+      summary: Registrar un proveedor
+      description: Solo `super-admi`.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProveedorCrear' }
+      responses:
+        '201':
+          description: Proveedor creado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaProveedor' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /proveedores/{ruc}:
+    parameters:
+      - $ref: '#/components/parameters/RucPath'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Proveedores]
+      operationId: obtenerProveedor
+      summary: Consultar un proveedor
+      responses:
+        '200':
+          description: Proveedor encontrado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaProveedor' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    patch:
+      tags: [Proveedores]
+      operationId: actualizarProveedor
+      summary: Actualizar un proveedor
+      description: Solo `super-admi`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProveedorActualizar' }
+      responses:
+        '200':
+          description: Proveedor actualizado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaProveedor' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    delete:
+      tags: [Proveedores]
+      operationId: eliminarProveedor
+      summary: Eliminar un proveedor
+      description: Solo `super-admi`. Si tiene equipos asociados responde 409.
+      responses:
+        '204':
+          description: Proveedor eliminado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /proveedores/{ruc}/activos:
+    parameters:
+      - $ref: '#/components/parameters/RucPath'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Limit'
+    get:
+      tags: [Proveedores, Activos]
+      operationId: listarActivosDeProveedor
+      summary: Listar los equipos suministrados por un proveedor
+      description: 'Relación Proveedor → Activo (0..1 a muchos). `super-admi` ve todos; el resto solo los equipos de su propio RUC.'
+      responses:
+        '200':
+          description: Página de resultados.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaActivos' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /activos:
+    get:
+      tags: [Activos]
+      operationId: listarActivos
+      summary: Listar equipos
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: clienteRuc
+          in: query
+          schema: { $ref: '#/components/schemas/Ruc' }
+        - name: proveedorRuc
+          in: query
+          schema: { $ref: '#/components/schemas/Ruc' }
+        - name: tipo
+          in: query
+          schema: { $ref: '#/components/schemas/TipoActivo' }
+        - name: marca
+          in: query
+          schema: { type: string, maxLength: 60 }
+        - name: q
+          in: query
+          description: Busca por número de serie, marca o modelo.
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Página de activos.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaActivos' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    post:
+      tags: [Activos]
+      operationId: crearActivo
+      summary: Registrar un equipo
+      description: Solo `super-admi`. El cliente y el proveedor deben existir (si no, 422).
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ActivoCrear' }
+      responses:
+        '201':
+          description: Activo creado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaActivo' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '422': { $ref: '#/components/responses/NoProcesable' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /activos/{serie}:
+    parameters:
+      - $ref: '#/components/parameters/SeriePath'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Activos]
+      operationId: obtenerActivo
+      summary: Consultar un equipo por número de serie
+      responses:
+        '200':
+          description: Activo encontrado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaActivo' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    patch:
+      tags: [Activos]
+      operationId: actualizarActivo
+      summary: Actualizar un equipo
+      description: Solo `super-admi`. El número de serie no se modifica.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ActivoActualizar' }
+      responses:
+        '200':
+          description: Activo actualizado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaActivo' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422': { $ref: '#/components/responses/NoProcesable' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    delete:
+      tags: [Activos]
+      operationId: eliminarActivo
+      summary: Eliminar un equipo
+      description: Solo `super-admi`. Elimina también sus garantías.
+      responses:
+        '204':
+          description: Activo eliminado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /activos/{serie}/garantias:
+    parameters:
+      - $ref: '#/components/parameters/SeriePath'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Limit'
+    get:
+      tags: [Activos, Garantías]
+      operationId: listarGarantiasDeActivo
+      summary: Listar las garantías registradas de un equipo
+      description: 'Relación Activo → Garantía (1 a muchos): todas las garantías del equipo. Para saber si está cubierto a una fecha use `/activos/{serie}/garantia` (singular, calculado).'
+      responses:
+        '200':
+          description: Página de resultados.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaGarantias' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /activos/{serie}/garantia:
+    parameters:
+      - $ref: '#/components/parameters/SeriePath'
+      - $ref: '#/components/parameters/FechaConsulta'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Activos, Garantías]
+      operationId: consultarGarantiaActivo
+      summary: Consultar la vigencia de la garantía de un equipo
+      description: Indica si el equipo está en garantía en la fecha dada (por defecto hoy), con sus fechas de inicio y fin.
+      responses:
+        '200':
+          description: Resultado de la consulta.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaConsultaGarantia' }
+              examples:
+                vigente:
+                  value:
+                    data:
+                      recurso: { tipo: ACTIVO, id: HP-M404-7X2K91 }
+                      fechaConsulta: '2026-10-17'
+                      enGarantia: true
+                      fechaInicio: '2026-01-15'
+                      fechaFin: '2027-01-15'
+                      diasRestantes: 90
+                      cobertura: Garantía de fábrica, partes y mano de obra
+                      garantias: []
+                    meta: { requestId: 9b6a2f80-0c51-4c3d-9a1e-5f0e8b2d7c11 }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /servicios:
+    get:
+      tags: [Servicios contratados]
+      operationId: listarServicios
+      summary: Listar servicios contratados
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: clienteRuc
+          in: query
+          schema: { $ref: '#/components/schemas/Ruc' }
+        - name: tipo
+          in: query
+          schema: { $ref: '#/components/schemas/TipoServicio' }
+        - name: estado
+          in: query
+          schema: { $ref: '#/components/schemas/EstadoServicio' }
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Página de servicios.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaServicios' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    post:
+      tags: [Servicios contratados]
+      operationId: crearServicio
+      summary: Registrar un servicio contratado
+      description: Solo `super-admi`. El cliente debe existir (si no, 422).
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServicioCrear' }
+      responses:
+        '201':
+          description: Servicio creado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaServicio' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '422': { $ref: '#/components/responses/NoProcesable' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /servicios/{codigo}:
+    parameters:
+      - $ref: '#/components/parameters/CodigoPath'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Servicios contratados]
+      operationId: obtenerServicio
+      summary: Consultar un servicio contratado
+      responses:
+        '200':
+          description: Servicio encontrado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaServicio' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    patch:
+      tags: [Servicios contratados]
+      operationId: actualizarServicio
+      summary: Actualizar un servicio contratado
+      description: Solo `super-admi`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServicioActualizar' }
+      responses:
+        '200':
+          description: Servicio actualizado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaServicio' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    delete:
+      tags: [Servicios contratados]
+      operationId: eliminarServicio
+      summary: Eliminar un servicio contratado
+      description: Solo `super-admi`. Elimina también sus garantías.
+      responses:
+        '204':
+          description: Servicio eliminado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /servicios/{codigo}/garantias:
+    parameters:
+      - $ref: '#/components/parameters/CodigoPath'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Limit'
+    get:
+      tags: [Servicios contratados, Garantías]
+      operationId: listarGarantiasDeServicio
+      summary: Listar las garantías registradas de un servicio
+      description: 'Relación Servicio → Garantía (1 a muchos). Para la vigencia a una fecha use `/servicios/{codigo}/garantia`.'
+      responses:
+        '200':
+          description: Página de resultados.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaGarantias' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /servicios/{codigo}/garantia:
+    parameters:
+      - $ref: '#/components/parameters/CodigoPath'
+      - $ref: '#/components/parameters/FechaConsulta'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Servicios contratados, Garantías]
+      operationId: consultarGarantiaServicio
+      summary: Consultar la vigencia de la garantía de un servicio
+      responses:
+        '200':
+          description: Resultado de la consulta.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaConsultaGarantia' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /garantias:
+    get:
+      tags: [Garantías]
+      operationId: listarGarantias
+      summary: Listar garantías
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: activoSerie
+          in: query
+          schema: { type: string, maxLength: 40 }
+        - name: servicioCodigo
+          in: query
+          schema: { type: string, maxLength: 20 }
+        - name: clienteRuc
+          in: query
+          schema: { $ref: '#/components/schemas/Ruc' }
+        - name: vigentesAl
+          in: query
+          description: Solo garantías vigentes en esa fecha.
+          schema: { type: string, format: date }
+        - name: porVencerEnDias
+          in: query
+          description: Solo garantías vigentes hoy que vencen dentro de N días.
+          schema: { type: integer, minimum: 1, maximum: 365 }
+      responses:
+        '200':
+          description: Página de garantías.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaGarantias' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    post:
+      tags: [Garantías]
+      operationId: crearGarantia
+      summary: Registrar una garantía
+      description: |
+        Solo `super-admi`. Debe indicar **exactamente uno** de `activoSerie` o `servicioCodigo` (si no, 400), que debe
+        existir (si no, 422). `fechaFin` debe ser posterior a `fechaInicio` (400).
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GarantiaCrear' }
+      responses:
+        '201':
+          description: Garantía creada.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaGarantia' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '422': { $ref: '#/components/responses/NoProcesable' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /garantias/{garantiaId}:
+    parameters:
+      - name: garantiaId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Garantías]
+      operationId: obtenerGarantia
+      summary: Consultar una garantía
+      responses:
+        '200':
+          description: Garantía encontrada.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaGarantia' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    patch:
+      tags: [Garantías]
+      operationId: actualizarGarantia
+      summary: Actualizar fechas o cobertura de una garantía
+      description: Solo `super-admi`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GarantiaActualizar' }
+      responses:
+        '200':
+          description: Garantía actualizada.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaGarantia' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    delete:
+      tags: [Garantías]
+      operationId: eliminarGarantia
+      summary: Eliminar una garantía
+      description: Solo `super-admi`.
+      responses:
+        '204':
+          description: Garantía eliminada.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /importaciones:
+    get:
+      tags: [Importaciones]
+      operationId: listarImportaciones
+      summary: Listar importaciones
+      description: Solo `super-admi`.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: tipo
+          in: query
+          schema: { $ref: '#/components/schemas/TipoImportacion' }
+        - name: estado
+          in: query
+          schema: { $ref: '#/components/schemas/EstadoImportacion' }
+      responses:
+        '200':
+          description: Página de importaciones.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaListaImportaciones' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    post:
+      tags: [Importaciones]
+      operationId: crearImportacion
+      summary: Subir un archivo CSV o XLSX para carga por lotes
+      description: |
+        Solo `super-admi`. El archivo se acepta de inmediato (**202 Accepted**) y se procesa en segundo plano.
+        Consulte el avance en la URI indicada en la cabecera `Location`.
+
+        - La primera fila debe contener los encabezados de la plantilla (`GET /importaciones/plantillas/{tipo}`).
+        - Fechas en `AAAA-MM-DD` o `DD/MM/AAAA`. RUC de 11 dígitos. Series y códigos se normalizan a mayúsculas.
+        - La carga es **idempotente**: si el registro ya existe (mismo RUC, serie o código) se actualiza.
+        - Las filas con errores se rechazan y se reportan con su número de fila; el resto se carga.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [tipo, archivo]
+              properties:
+                tipo: { $ref: '#/components/schemas/TipoImportacion' }
+                archivo:
+                  type: string
+                  contentMediaType: application/octet-stream
+                  description: Archivo .csv (separado por comas o punto y coma) o .xlsx; máximo 5 MB.
+      responses:
+        '202':
+          description: Archivo aceptado para su procesamiento.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaImportacion' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '413': { $ref: '#/components/responses/ArchivoMuyGrande' }
+        '415': { $ref: '#/components/responses/TipoNoSoportado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /importaciones/perfiles:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [Importaciones]
+      operationId: perfilarFuente
+      summary: Perfilar una fuente antes de importarla (no guarda nada)
+      description: |
+        Solo `super-admi`. Aplica al archivo las mismas validaciones que `POST /importaciones` y además detecta
+        **incompatibilidades entre fuentes** (riesgo R04): columnas faltantes o desconocidas, claves duplicadas
+        dentro del archivo, referencias a clientes, proveedores, equipos o servicios inexistentes, formatos de
+        fecha mezclados o ambiguos, RUC con dígito verificador incorrecto y variantes de escritura del mismo modelo.
+        Responde **200** con el informe; no crea ni modifica registros. `veredicto` es `no-apto` si faltan columnas
+        o si más del 10 % de las filas son inválidas.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [tipo, archivo]
+              properties:
+                tipo: { $ref: '#/components/schemas/TipoImportacion' }
+                archivo: { type: string, contentMediaType: application/octet-stream }
+      responses:
+        '200':
+          description: Informe de perfilado.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaPerfilFuente' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '413': { $ref: '#/components/responses/ArchivoMuyGrande' }
+        '415': { $ref: '#/components/responses/TipoNoSoportado' }
+        '422': { $ref: '#/components/responses/NoProcesable' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /importaciones/{importacionId}:
+    parameters:
+      - name: importacionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Importaciones]
+      operationId: obtenerImportacion
+      summary: Consultar el estado y el reporte de una importación
+      description: Solo `super-admi`.
+      responses:
+        '200':
+          description: Estado de la importación con el detalle de filas rechazadas.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaImportacion' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /importaciones/plantillas/{tipo}:
+    parameters:
+      - name: tipo
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/TipoImportacion' }
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Importaciones]
+      operationId: descargarPlantilla
+      summary: Descargar la plantilla CSV de un tipo de importación
+      description: Cualquier usuario autenticado. Devuelve los encabezados y una fila de ejemplo.
+      responses:
+        '200':
+          description: Plantilla CSV.
+          headers: { X-Request-Id: { $ref: '#/components/headers/X-Request-Id' } }
+          content:
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /health:
+    servers:
+      - url: https://clientes-activos-service:3002
+        description: Servicio de clientes y activos directo (red interna de Docker)
+    get:
+      tags: [Monitoreo]
+      operationId: verificarSaludActivos
+      summary: Verificación de salud del servicio
+      security: []
+      responses:
+        '200':
+          description: Servicio saludable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Salud' }
+        '503':
+          description: Servicio no saludable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Salud' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Token de acceso emitido por **Keycloak** (realm `danyris`, OpenID Connect). Firmado con **RS256**;
+        la API valida firma (claves públicas del realm, JWKS), emisor, audiencia `danyris-api` y vencimiento
+        (5 minutos). Claims usados: `usuarioId`, `empresaId`, `empresaRuc` y `roles`.
+    keycloak:
+      type: oauth2
+      description: |
+        Inicio de sesión en Keycloak con el flujo de código de autorización + PKCE (S256). En Swagger UI use
+        **Authorize** con el cliente público `danyris-swagger`; se pedirá la contraseña y el código TOTP.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://localhost:8443/realms/danyris/protocol/openid-connect/auth
+          tokenUrl: https://localhost:8443/realms/danyris/protocol/openid-connect/token
+          scopes:
+            openid: Identidad OpenID Connect
+
+  headers:
+    X-Request-Id:
+      description: Identificador de correlación de la solicitud.
+      schema: { type: string, maxLength: 100 }
+    Location:
+      description: URI del recurso creado o del estado de la operación asíncrona.
+      schema: { type: string, format: uri-reference }
+
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema: { type: string, maxLength: 100 }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    RucPath:
+      name: ruc
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Ruc' }
+    SeriePath:
+      name: serie
+      in: path
+      required: true
+      description: Número de serie (no distingue mayúsculas de minúsculas).
+      schema: { type: string, minLength: 3, maxLength: 40 }
+    CodigoPath:
+      name: codigo
+      in: path
+      required: true
+      schema: { type: string, minLength: 3, maxLength: 20 }
+    FechaConsulta:
+      name: fecha
+      in: query
+      description: Fecha de referencia (por defecto, hoy en America/Lima).
+      schema: { type: string, format: date }
+
+  responses:
+    Validacion:
+      description: Datos de entrada inválidos o mal formados.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    NoAutenticado:
+      description: Token ausente, inválido, vencido o de otro emisor/audiencia.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    SinPermiso:
+      description: El rol del usuario no permite la operación.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    NoEncontrado:
+      description: El recurso no existe o pertenece a otro cliente.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    Conflicto:
+      description: El recurso ya existe o tiene dependencias.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    NoProcesable:
+      description: Referencia a un cliente, proveedor, equipo o servicio inexistente.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    ArchivoMuyGrande:
+      description: El archivo supera los 5 MB.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    TipoNoSoportado:
+      description: El archivo no es CSV ni XLSX.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    LimiteExcedido:
+      description: Se superó el límite de solicitudes por minuto (API Gateway).
+      headers:
+        Retry-After:
+          description: Segundos a esperar antes de reintentar.
+          schema: { type: integer }
+        RateLimit-Policy:
+          description: 'Política aplicada (borrador IETF draft-ietf-httpapi-ratelimit-headers-08). Ej.: `"por-usuario"; q=100; w=60`.'
+          schema: { type: string }
+        RateLimit:
+          description: 'Solicitudes restantes `r` y segundos hasta reiniciar `t`. Ej.: `"por-usuario"; r=0; t=42`.'
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+
+  schemas:
+    Problema:
+      type: object
+      description: Detalle de error según RFC 9457.
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        requestId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [campo, mensaje]
+            properties:
+              campo: { type: string }
+              mensaje: { type: string }
+    Meta:
+      type: object
+      required: [requestId]
+      properties:
+        requestId: { type: string }
+        advertencias:
+          type: array
+          items: { type: string }
+    MetaPaginada:
+      type: object
+      required: [requestId, page, limit, total, totalPages]
+      properties:
+        requestId: { type: string }
+        page: { type: integer, minimum: 1 }
+        limit: { type: integer, minimum: 1 }
+        total: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+
+    Ruc:
+      type: string
+      pattern: '^\d{11}$'
+      examples: ['20512345678']
+    Fecha:
+      type: string
+      format: date
+      examples: ['2026-10-05']
+    TipoActivo:
+      type: string
+      enum: [LAPTOP, DESKTOP, IMPRESORA, MONITOR, SWITCH, ROUTER, SERVIDOR, OTRO]
+    TipoServicio:
+      type: string
+      enum: [DESARROLLO_WEB, REDES, SOPORTE_TECNICO, OTRO]
+    EstadoServicio:
+      type: string
+      enum: [ACTIVO, FINALIZADO, SUSPENDIDO]
+    OrigenGarantia:
+      type: string
+      description: VENTA (otorgada por Danyris), PROVEEDOR (de fábrica) o CONTRATO (cláusula de un servicio).
+      enum: [VENTA, PROVEEDOR, CONTRATO]
+    TipoImportacion:
+      type: string
+      enum: [clientes, proveedores, activos, servicios, garantias]
+    EstadoImportacion:
+      type: string
+      enum: [PENDIENTE, PROCESANDO, COMPLETADA, FALLIDA]
+
+    Cliente:
+      type: object
+      required: [ruc, razonSocial, direccion, contactoNombre, contactoEmail, contactoTelefono, createdAt, updatedAt]
+      properties:
+        ruc: { $ref: '#/components/schemas/Ruc' }
+        razonSocial: { type: string }
+        direccion: { type: [string, 'null'] }
+        contactoNombre: { type: [string, 'null'] }
+        contactoEmail: { type: [string, 'null'], format: email }
+        contactoTelefono: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ClienteCrear:
+      type: object
+      required: [ruc, razonSocial]
+      additionalProperties: false
+      properties:
+        ruc: { $ref: '#/components/schemas/Ruc' }
+        razonSocial: { type: string, minLength: 3, maxLength: 150 }
+        direccion: { type: string, maxLength: 200 }
+        contactoNombre: { type: string, maxLength: 100 }
+        contactoEmail: { type: string, format: email, maxLength: 120 }
+        contactoTelefono: { type: string, maxLength: 20 }
+    ClienteActualizar:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        razonSocial: { type: string, minLength: 3, maxLength: 150 }
+        direccion: { type: [string, 'null'], maxLength: 200 }
+        contactoNombre: { type: [string, 'null'], maxLength: 100 }
+        contactoEmail: { type: [string, 'null'], format: email, maxLength: 120 }
+        contactoTelefono: { type: [string, 'null'], maxLength: 20 }
+
+    Proveedor:
+      type: object
+      required: [ruc, razonSocial, contactoEmail, telefono, createdAt, updatedAt]
+      properties:
+        ruc: { $ref: '#/components/schemas/Ruc' }
+        razonSocial: { type: string }
+        contactoEmail: { type: [string, 'null'], format: email }
+        telefono: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProveedorCrear:
+      type: object
+      required: [ruc, razonSocial]
+      additionalProperties: false
+      properties:
+        ruc: { $ref: '#/components/schemas/Ruc' }
+        razonSocial: { type: string, minLength: 3, maxLength: 150 }
+        contactoEmail: { type: string, format: email, maxLength: 120 }
+        telefono: { type: string, maxLength: 20 }
+    ProveedorActualizar:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        razonSocial: { type: string, minLength: 3, maxLength: 150 }
+        contactoEmail: { type: [string, 'null'], format: email, maxLength: 120 }
+        telefono: { type: [string, 'null'], maxLength: 20 }
+
+    Activo:
+      type: object
+      required: [serie, tipo, marca, modelo, clienteRuc, proveedorRuc, fechaVenta, comprobante, observaciones, createdAt, updatedAt]
+      properties:
+        serie: { type: string, description: Número de serie normalizado (mayúsculas). }
+        tipo: { $ref: '#/components/schemas/TipoActivo' }
+        marca: { type: string }
+        modelo: { type: string }
+        clienteRuc: { $ref: '#/components/schemas/Ruc' }
+        proveedorRuc:
+          oneOf:
+            - $ref: '#/components/schemas/Ruc'
+            - type: 'null'
+        fechaVenta: { type: [string, 'null'], format: date }
+        comprobante: { type: [string, 'null'], description: N.° de comprobante de venta. }
+        observaciones: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ActivoCrear:
+      type: object
+      required: [serie, tipo, marca, modelo, clienteRuc]
+      additionalProperties: false
+      properties:
+        serie: { type: string, minLength: 3, maxLength: 40 }
+        tipo: { $ref: '#/components/schemas/TipoActivo' }
+        marca: { type: string, minLength: 2, maxLength: 60 }
+        modelo: { type: string, minLength: 1, maxLength: 80 }
+        clienteRuc: { $ref: '#/components/schemas/Ruc' }
+        proveedorRuc: { $ref: '#/components/schemas/Ruc' }
+        fechaVenta: { $ref: '#/components/schemas/Fecha' }
+        comprobante: { type: string, maxLength: 30 }
+        observaciones: { type: string, maxLength: 500 }
+    ActivoActualizar:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        tipo: { $ref: '#/components/schemas/TipoActivo' }
+        marca: { type: string, minLength: 2, maxLength: 60 }
+        modelo: { type: string, minLength: 1, maxLength: 80 }
+        clienteRuc: { $ref: '#/components/schemas/Ruc' }
+        proveedorRuc: { type: [string, 'null'], pattern: '^\d{11}$' }
+        fechaVenta: { type: [string, 'null'], format: date }
+        comprobante: { type: [string, 'null'], maxLength: 30 }
+        observaciones: { type: [string, 'null'], maxLength: 500 }
+
+    Servicio:
+      type: object
+      required: [codigo, nombre, tipo, clienteRuc, fechaInicio, fechaFin, estado, descripcion, createdAt, updatedAt]
+      properties:
+        codigo: { type: string }
+        nombre: { type: string }
+        tipo: { $ref: '#/components/schemas/TipoServicio' }
+        clienteRuc: { $ref: '#/components/schemas/Ruc' }
+        fechaInicio: { type: string, format: date }
+        fechaFin: { type: [string, 'null'], format: date }
+        estado: { $ref: '#/components/schemas/EstadoServicio' }
+        descripcion: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ServicioCrear:
+      type: object
+      required: [codigo, nombre, tipo, clienteRuc, fechaInicio]
+      additionalProperties: false
+      properties:
+        codigo: { type: string, minLength: 3, maxLength: 20 }
+        nombre: { type: string, minLength: 3, maxLength: 120 }
+        tipo: { $ref: '#/components/schemas/TipoServicio' }
+        clienteRuc: { $ref: '#/components/schemas/Ruc' }
+        fechaInicio: { $ref: '#/components/schemas/Fecha' }
+        fechaFin: { $ref: '#/components/schemas/Fecha' }
+        estado: { $ref: '#/components/schemas/EstadoServicio' }
+        descripcion: { type: string, maxLength: 500 }
+    ServicioActualizar:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        nombre: { type: string, minLength: 3, maxLength: 120 }
+        tipo: { $ref: '#/components/schemas/TipoServicio' }
+        fechaInicio: { $ref: '#/components/schemas/Fecha' }
+        fechaFin: { type: [string, 'null'], format: date }
+        estado: { $ref: '#/components/schemas/EstadoServicio' }
+        descripcion: { type: [string, 'null'], maxLength: 500 }
+
+    Garantia:
+      type: object
+      required: [id, activoSerie, servicioCodigo, origen, fechaInicio, fechaFin, cobertura, createdAt, updatedAt]
+      properties:
+        id: { type: integer }
+        activoSerie: { type: [string, 'null'] }
+        servicioCodigo: { type: [string, 'null'] }
+        origen: { $ref: '#/components/schemas/OrigenGarantia' }
+        fechaInicio: { type: string, format: date }
+        fechaFin: { type: string, format: date }
+        cobertura: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    GarantiaCrear:
+      type: object
+      required: [origen, fechaInicio, fechaFin]
+      additionalProperties: false
+      description: Indicar exactamente uno de `activoSerie` o `servicioCodigo`.
+      properties:
+        activoSerie: { type: string, minLength: 3, maxLength: 40 }
+        servicioCodigo: { type: string, minLength: 3, maxLength: 20 }
+        origen: { $ref: '#/components/schemas/OrigenGarantia' }
+        fechaInicio: { $ref: '#/components/schemas/Fecha' }
+        fechaFin: { $ref: '#/components/schemas/Fecha' }
+        cobertura: { type: string, maxLength: 300 }
+    GarantiaActualizar:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        origen: { $ref: '#/components/schemas/OrigenGarantia' }
+        fechaInicio: { $ref: '#/components/schemas/Fecha' }
+        fechaFin: { $ref: '#/components/schemas/Fecha' }
+        cobertura: { type: [string, 'null'], maxLength: 300 }
+    ConsultaGarantia:
+      type: object
+      required: [recurso, fechaConsulta, enGarantia, fechaInicio, fechaFin, diasRestantes, cobertura, garantias]
+      properties:
+        recurso:
+          type: object
+          required: [tipo, id]
+          properties:
+            tipo: { type: string, enum: [ACTIVO, SERVICIO] }
+            id: { type: string }
+        fechaConsulta: { type: string, format: date }
+        enGarantia: { type: boolean }
+        fechaInicio: { type: [string, 'null'], format: date, description: 'Inicio de la garantía vigente (o de la última, si ninguna está vigente).' }
+        fechaFin: { type: [string, 'null'], format: date }
+        diasRestantes: { type: [integer, 'null'], description: Días hasta el fin de la garantía vigente. }
+        cobertura: { type: [string, 'null'] }
+        garantias:
+          type: array
+          description: Todas las garantías registradas para el recurso.
+          items: { $ref: '#/components/schemas/Garantia' }
+
+    ErrorImportacion:
+      type: object
+      required: [fila, mensaje]
+      properties:
+        fila: { type: integer, description: Número de fila en el archivo (1 = encabezados). }
+        campo: { type: [string, 'null'] }
+        mensaje: { type: string }
+    Importacion:
+      type: object
+      required: [id, tipo, archivoNombre, estado, totalFilas, insertadas, actualizadas, rechazadas, errores, creadoPor, createdAt, finishedAt]
+      properties:
+        id: { type: string, format: uuid }
+        tipo: { $ref: '#/components/schemas/TipoImportacion' }
+        archivoNombre: { type: string }
+        estado: { $ref: '#/components/schemas/EstadoImportacion' }
+        totalFilas: { type: integer, minimum: 0 }
+        insertadas: { type: integer, minimum: 0 }
+        actualizadas: { type: integer, minimum: 0 }
+        rechazadas: { type: integer, minimum: 0 }
+        errores:
+          type: array
+          items: { $ref: '#/components/schemas/ErrorImportacion' }
+        creadoPor: { type: [string, 'null'], description: Correo del usuario que subió el archivo. }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+
+    Salud:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, error, shutting_down] }
+        info: { type: object }
+        error: { type: object }
+        details: { type: object }
+
+    RespuestaCliente:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Cliente' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaListaClientes:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Cliente' } }
+        meta: { $ref: '#/components/schemas/MetaPaginada' }
+    RespuestaProveedor:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Proveedor' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaListaProveedores:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Proveedor' } }
+        meta: { $ref: '#/components/schemas/MetaPaginada' }
+    RespuestaActivo:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Activo' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaListaActivos:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Activo' } }
+        meta: { $ref: '#/components/schemas/MetaPaginada' }
+    RespuestaServicio:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Servicio' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaListaServicios:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Servicio' } }
+        meta: { $ref: '#/components/schemas/MetaPaginada' }
+    RespuestaGarantia:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Garantia' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaPerfilFuente:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [tipo, archivoNombre, totalFilas, filasValidas, filasInvalidas, porcentajeRechazo, umbralRechazo,
+                     seInsertarian, seActualizarian, formatosFecha, veredicto, hallazgos]
+          properties:
+            tipo: { $ref: '#/components/schemas/TipoImportacion' }
+            archivoNombre: { type: string }
+            totalFilas: { type: integer, minimum: 0 }
+            filasValidas: { type: integer, minimum: 0 }
+            filasInvalidas: { type: integer, minimum: 0 }
+            porcentajeRechazo: { type: number, description: Porcentaje de filas inválidas. }
+            umbralRechazo: { type: number, description: 'Umbral del riesgo R04 (10 %).' }
+            seInsertarian: { type: integer, minimum: 0 }
+            seActualizarian: { type: integer, minimum: 0 }
+            formatosFecha:
+              type: object
+              additionalProperties: { type: integer }
+              description: Cantidad de fechas por formato detectado (AAAA-MM-DD, DD/MM/AAAA, excel, no-reconocido).
+            veredicto: { type: string, enum: [apto, apto-con-observaciones, no-apto] }
+            hallazgos:
+              type: array
+              items:
+                type: object
+                required: [tipo, severidad, fila, campo, valor, mensaje]
+                properties:
+                  tipo:
+                    type: string
+                    enum: [columna-faltante, columna-desconocida, fila-invalida, clave-duplicada, referencia-inexistente,
+                           fecha-ambigua, formato-fecha-mixto, ruc-digito-verificador, variante-de-escritura]
+                  severidad: { type: string, enum: [error, advertencia] }
+                  fila: { type: [integer, 'null'] }
+                  campo: { type: [string, 'null'] }
+                  valor: { type: [string, 'null'] }
+                  mensaje: { type: string }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaListaGarantias:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Garantia' } }
+        meta: { $ref: '#/components/schemas/MetaPaginada' }
+    RespuestaConsultaGarantia:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/ConsultaGarantia' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaImportacion:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Importacion' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaListaImportaciones:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Importacion' } }
+        meta: { $ref: '#/components/schemas/MetaPaginada' }

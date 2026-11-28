@@ -1,0 +1,43 @@
+{
+  "name": "danyris-apis",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Solución orientada a servicios Danyris: API Gateway, Servicio de Tickets, Servicio de Clientes y Activos, Servicio Semántico, respaldos y monitoreo",
+  "scripts": {
+    "configurar": "node scripts/configurar-entorno.js",
+    "bd:cargar": "node scripts/cargar-bases.js",
+    "lint:contracts": "redocly lint contracts/tickets-service.v1.yaml contracts/clientes-activos-service.v1.yaml contracts/semantic-service.v1.yaml --config contracts/redocly.yaml",
+    "install:all": "npm install && npm --prefix tickets-service install && npm --prefix clientes-activos-service install && npm --prefix gateway install && npm --prefix semantic-service install && npm --prefix respaldos install",
+    "build:all": "npm --prefix tickets-service run build && npm --prefix clientes-activos-service run build && npm --prefix gateway run build && npm --prefix semantic-service run build",
+    "start:local": "node scripts/iniciar-local.js",
+    "test:all": "npm --prefix tickets-service test && npm --prefix clientes-activos-service test && npm --prefix gateway test && npm --prefix semantic-service test && npm --prefix respaldos test && npm --prefix keycloak-proxy test",
+    "test:e2e": "npm --prefix tickets-service run test:e2e && npm --prefix clientes-activos-service run test:e2e && npm --prefix gateway run test:e2e && npm --prefix semantic-service run test:e2e",
+    "test:postman": "node scripts/postman.js",
+    "test:keycloak": "node scripts/pruebas-keycloak.js",
+    "totp": "node scripts/totp.js",
+    "preparar": "node scripts/preparar.js",
+    "test:seguridad": "node scripts/pruebas-seguridad.js",
+    "respaldos:ahora": "docker compose exec respaldos node respaldar.js --una-vez",
+    "respaldos:verificar": "docker compose exec respaldos node restaurar.js verificar --ultimo",
+    "respaldos:probar": "docker compose --profile restauracion run --rm restauracion",
+    "secretos:escanear": "node scripts/escanear-secretos.js",
+    "auditar": "node scripts/auditar.js",
+    "evidencias": "node scripts/evidencias.js",
+    "nmap": "node scripts/nmap.js",
+    "wireshark": "node scripts/trafico.js",
+    "trivy": "node scripts/trivy.js",
+    "wazuh:simular": "node scripts/simular-ataques.js",
+    "wazuh:alertas": "node scripts/alertas-wazuh.js",
+    "formato": "prettier --write \"*/src/**/*.ts\" \"*/test/**/*.ts\"",
+    "formato:verificar": "prettier --check \"*/src/**/*.ts\" \"*/test/**/*.ts\""
+  },
+  "devDependencies": {
+    "@redocly/cli": "^2.0.0",
+    "bcryptjs": "^3.0.2",
+    "concurrently": "^9.2.0",
+    "newman": "^6.2.1",
+    "newman-reporter-htmlextra": "^1.23.1",
+    "pg": "^8.23.1",
+    "prettier": "^3.6.2"
+  }
+}

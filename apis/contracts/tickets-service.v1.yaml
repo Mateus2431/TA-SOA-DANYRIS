@@ -1,0 +1,1727 @@
+openapi: 3.1.0
+info:
+  title: Danyris · Servicio de Tickets
+  version: 1.0.0
+  summary: Ciclo de vida de incidencias y requerimientos (empresas, usuarios, tickets, historial y notificaciones).
+  description: |
+    Contrato del **Servicio de Tickets** de la solución orientada a servicios de Soluciones Tecnológicas Danyris S.A.C.
+    Reexpone, bajo una API REST versionada, la funcionalidad del sistema web de gestión de tickets.
+
+    **Convenciones del contrato**
+    - Versionamiento en la URI: todas las operaciones de negocio cuelgan de `/api/v1`.
+    - Respuestas exitosas con dos partes: `data` (el recurso o la colección) y `meta` (información de apoyo:
+      identificador de la solicitud, paginación y advertencias).
+    - Errores con el formato *Problem Details* (RFC 9457) y `Content-Type: application/problem+json`.
+    - Fechas y horas en ISO 8601 (`2026-10-05T14:30:00.000Z`); fechas sin hora como `2026-10-05`.
+    - Aislamiento multiempresa: un usuario solo ve recursos de su propia empresa. Si intenta acceder a un recurso
+      de otra empresa recibe **404** (no 403) para no revelar que el recurso existe.
+    - Cada respuesta devuelve la cabecera `X-Request-Id` para rastrear la solicitud en los registros.
+  contact:
+    name: Equipo del Trabajo Aplicativo · Arquitectura de Servicios · UNTELS 2026-II
+servers:
+  - url: https://localhost:3443/api/v1
+    description: A través del API Gateway (HTTPS, uso normal de los consumidores)
+  - url: https://tickets-service:3001/api/v1
+    description: Servicio de tickets directo (HTTPS, solo red interna de Docker)
+tags:
+  - name: Autenticación
+    description: Sesión del usuario autenticado por Keycloak (el inicio de sesión lo realiza Keycloak).
+  - name: Empresas
+    description: Empresas cliente (tenants) del sistema multiempresa.
+  - name: Usuarios
+    description: Usuarios de una empresa y sus roles.
+  - name: Tickets
+    description: Registro, consulta y actualización de tickets.
+  - name: Ciclo de vida
+    description: Transiciones de estado, asignación, conformidad del solicitante y SLA.
+  - name: Historial y comentarios
+    description: Registro de cambios, comentarios y adjuntos de un ticket.
+  - name: Notificaciones
+    description: Notificaciones internas del usuario autenticado.
+  - name: Monitoreo
+    description: Verificación de salud del servicio.
+security:
+  - bearerAuth: []
+  - keycloak: [openid]
+
+paths:
+  /auth/sesion:
+    get:
+      tags: [Autenticación]
+      operationId: obtenerSesion
+      summary: Consultar la sesión del token presentado
+      description: |
+        El inicio de sesión **no** es una operación de esta API: lo realiza Keycloak (OpenID Connect, código de
+        autorización + PKCE, contraseña y TOTP). El consumidor web lo hace en su servidor (patrón BFF) y guarda
+        los tokens en cookies `HttpOnly`/`Secure`/`SameSite`.
+        Esta operación devuelve el perfil vigente del usuario (rol y empresa según la base del servicio),
+        su empresa y los datos del token (emisor, cliente, vencimiento).
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Sesión vigente.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaSesion'
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '500': { $ref: '#/components/responses/ErrorInterno' }
+
+  /empresas:
+    get:
+      tags: [Empresas]
+      operationId: listarEmpresas
+      summary: Listar empresas
+      description: Solo `super-admi`.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: q
+          in: query
+          description: Busca por razón social o RUC.
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Página de empresas.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaListaEmpresas'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    post:
+      tags: [Empresas]
+      operationId: registrarEmpresa
+      summary: Registrar una empresa junto con su administrador
+      description: Solo `super-admi`. Crea la empresa y su primer usuario con rol `admin`.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmpresaCrear'
+      responses:
+        '201':
+          description: Empresa creada.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaEmpresaRegistrada'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/ServicioNoDisponible' }
+
+  /empresas/{empresaId}:
+    parameters:
+      - $ref: '#/components/parameters/EmpresaId'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Empresas]
+      operationId: obtenerEmpresa
+      summary: Consultar una empresa
+      description: '`super-admi` consulta cualquiera; los demás roles solo su propia empresa (otra empresa → 404).'
+      responses:
+        '200':
+          description: Empresa encontrada.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaEmpresa'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    patch:
+      tags: [Empresas]
+      operationId: actualizarEmpresa
+      summary: Actualizar datos de una empresa
+      description: Solo `super-admi`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmpresaActualizar'
+      responses:
+        '200':
+          description: Empresa actualizada.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaEmpresa'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /usuarios:
+    get:
+      tags: [Usuarios]
+      operationId: listarUsuarios
+      summary: Listar usuarios de la empresa
+      description: |
+        `admin`, `super-admi` y `ti`. Siempre se limita a la empresa del usuario autenticado.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: role
+          in: query
+          schema: { $ref: '#/components/schemas/Rol' }
+        - name: isActive
+          in: query
+          schema: { type: boolean }
+        - name: q
+          in: query
+          description: Busca por nombre de usuario o correo.
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Página de usuarios.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaListaUsuarios'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    post:
+      tags: [Usuarios]
+      operationId: crearUsuario
+      summary: Crear un usuario en la empresa
+      description: '`admin` y `super-admi`. El usuario se crea en la empresa del administrador.'
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UsuarioCrear'
+      responses:
+        '201':
+          description: Usuario creado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaUsuario'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/ServicioNoDisponible' }
+
+  /usuarios/{usuarioId}:
+    parameters:
+      - $ref: '#/components/parameters/UsuarioId'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Usuarios]
+      operationId: obtenerUsuario
+      summary: Consultar un usuario
+      description: Cualquier rol puede consultarse a sí mismo; `admin`, `super-admi` y `ti` consultan usuarios de su empresa.
+      responses:
+        '200':
+          description: Usuario encontrado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaUsuario'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    patch:
+      tags: [Usuarios]
+      operationId: actualizarUsuario
+      summary: Actualizar un usuario
+      description: |
+        `admin` y `super-admi` de la misma empresa. Permite cambiar datos, contraseña, rol y habilitar/deshabilitar.
+        No se puede degradar ni deshabilitar al único `super-admi` (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UsuarioActualizar'
+      responses:
+        '200':
+          description: Usuario actualizado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaUsuario'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/ServicioNoDisponible' }
+    delete:
+      tags: [Usuarios]
+      operationId: eliminarUsuario
+      summary: Eliminar un usuario
+      description: |
+        `admin` y `super-admi` de la misma empresa. Si el usuario tiene tickets o historial asociados se responde 409;
+        en ese caso se recomienda deshabilitarlo (`isActive: false`).
+      responses:
+        '204':
+          description: Usuario eliminado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/ServicioNoDisponible' }
+
+  /tickets:
+    get:
+      tags: [Tickets]
+      operationId: listarTickets
+      summary: Listar tickets con filtros y paginación
+      description: |
+        El alcance depende del rol: `admin` y `super-admi` ven los tickets de su empresa; `ti` los que tiene
+        asignados; `user` los que creó o en los que figura como solicitante.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/EstadoTicket' }
+        - name: prioridad
+          in: query
+          schema: { $ref: '#/components/schemas/Prioridad' }
+        - name: categoria
+          in: query
+          schema: { $ref: '#/components/schemas/Categoria' }
+        - name: tipo
+          in: query
+          schema: { $ref: '#/components/schemas/TipoTicket' }
+        - name: assignedToId
+          in: query
+          description: Agente TI asignado.
+          schema: { type: integer, minimum: 1 }
+        - name: activoSerie
+          in: query
+          description: Tickets vinculados a un equipo (número de serie).
+          schema: { type: string, maxLength: 40 }
+        - name: desde
+          in: query
+          description: Fecha de creación mínima (inclusive).
+          schema: { type: string, format: date }
+        - name: hasta
+          in: query
+          description: Fecha de creación máxima (inclusive).
+          schema: { type: string, format: date }
+        - name: q
+          in: query
+          description: Texto libre sobre título o descripción, o número de ticket.
+          schema: { type: string, maxLength: 100 }
+        - name: orden
+          in: query
+          description: Campo y sentido del ordenamiento.
+          schema:
+            type: string
+            enum: [createdAt, -createdAt, updatedAt, -updatedAt, prioridad, -prioridad]
+            default: -createdAt
+      responses:
+        '200':
+          description: Página de tickets.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaListaTickets'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    post:
+      tags: [Tickets]
+      operationId: registrarTicket
+      summary: Registrar un ticket
+      description: |
+        Crea el ticket en estado `no iniciado`. Si se envía `activoSerie` o `servicioCodigo`, el servicio consulta
+        al **Servicio de Clientes y Activos** para verificar que el equipo o servicio exista y pertenezca a la
+        empresa (si no, 422). Si ese servicio no responde a tiempo, el ticket se registra igual y se informa en
+        `meta.advertencias` (degradación controlada).
+
+        Acepta `application/json` o `multipart/form-data` (hasta 3 archivos de 5 MB: jpg, png, pdf, docx, xlsx).
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketCrear'
+            examples:
+              postventa:
+                summary: Incidencia de postventa vinculada a un equipo
+                value:
+                  title: La impresora no imprime a doble cara
+                  description: Desde ayer la impresora del área de caja muestra el error 49.
+                  tipo: incidencia
+                  prioridad: alta
+                  categoria: HARDWARE
+                  activoSerie: HP-M404-7X2K91
+          multipart/form-data:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/TicketCrear'
+                - type: object
+                  properties:
+                    archivos:
+                      type: array
+                      maxItems: 3
+                      items: { type: string, contentMediaType: application/octet-stream }
+      responses:
+        '201':
+          description: Ticket registrado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaTicket'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '413': { $ref: '#/components/responses/ArchivoMuyGrande' }
+        '415': { $ref: '#/components/responses/TipoNoSoportado' }
+        '422': { $ref: '#/components/responses/ArchivoMalicioso' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/ServicioNoDisponible' }
+
+  /tickets/{ticketId}:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Tickets]
+      operationId: obtenerTicket
+      summary: Consultar el detalle de un ticket
+      description: |
+        Devuelve el ticket y, si está vinculado a un equipo o servicio, la **garantía** obtenida en línea del
+        Servicio de Clientes y Activos. Si ese servicio no está disponible, `garantia` es `null` y se agrega una
+        advertencia en `meta.advertencias`. Un ticket fuera del alcance del usuario responde 404.
+      responses:
+        '200':
+          description: Ticket encontrado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaTicketDetalle'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    patch:
+      tags: [Tickets]
+      operationId: actualizarTicket
+      summary: Actualizar datos del ticket (no su estado)
+      description: |
+        Actualización parcial. Campos permitidos según el rol:
+        - `admin` / `super-admi`: todos.
+        - `ti` asignado: `prioridad`, `categoria`, `tipo`, `activoSerie`, `servicioCodigo`.
+        - creador o solicitante: `title`, `description`, `categoria`, `tipo`, `activoSerie`, `servicioCodigo`,
+          y solo mientras el ticket está `no iniciado`.
+
+        Enviar un campo no permitido para el rol responde 403. Un ticket `completado` no se modifica (409).
+        El estado se cambia con `PATCH /tickets/{ticketId}/estado`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketActualizar'
+      responses:
+        '200':
+          description: Ticket actualizado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaTicket'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '422': { $ref: '#/components/responses/NoProcesable' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /tickets/{ticketId}/estado:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    patch:
+      tags: [Ciclo de vida]
+      operationId: cambiarEstadoTicket
+      summary: Cambiar el estado de un ticket
+      description: |
+        Solo el `ti` asignado, `admin` o `super-admi`. Transiciones permitidas:
+
+        | Desde | Hacia | Condición |
+        |---|---|---|
+        | `asignado` | `en proceso` | — |
+        | `en proceso` | `resuelto` | — |
+        | `resuelto` | `en proceso` | reapertura |
+
+        Dos transiciones tienen su propio subrecurso y **no** se hacen aquí:
+        - `no iniciado → asignado`: `PATCH /tickets/{ticketId}/asignacion`.
+        - `resuelto → completado`: `PUT /tickets/{ticketId}/conformidad` con `conforme: true` (lo hace el solicitante).
+
+        Pedir `completado` u otra transición no listada responde **409** (`transicion-invalida`).
+        Cada cambio queda en el historial y notifica a los involucrados.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CambioEstado'
+            examples:
+              iniciar:
+                value: { status: en proceso, mensaje: Se inició el diagnóstico en sitio. }
+      responses:
+        '200':
+          description: Estado actualizado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaTicket'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /tickets/{ticketId}/asignacion:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    patch:
+      tags: [Ciclo de vida]
+      operationId: asignarTicket
+      summary: Asignar o reasignar un agente TI
+      description: |
+        Solo `admin` y `super-admi`. El agente debe tener rol `ti`, estar activo y pertenecer a la misma empresa
+        (si no, 422). Un ticket `no iniciado` pasa a `asignado`; si ya está `en proceso` conserva su estado.
+        No se reasignan tickets `resuelto` o `completado` (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Asignacion'
+      responses:
+        '200':
+          description: Ticket asignado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaTicket'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '422': { $ref: '#/components/responses/NoProcesable' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /tickets/{ticketId}/conformidad:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    put:
+      tags: [Ciclo de vida]
+      operationId: registrarConformidad
+      summary: Registrar la conformidad del solicitante (cierra o reabre el ticket)
+      description: |
+        Solo el creador o el solicitante del ticket (otro rol → 403), y solo cuando está `resuelto` (si no, 409).
+        Es **la única forma de completar un ticket**: conformidad y cierre son una sola operación atómica.
+        - `conforme: true` → `resuelto ▶ completado`; se registra `confirmadoPorUsuario` y `fechaConfirmacion`.
+        - `conforme: false` → `resuelto ▶ en proceso` (reapertura); el agente vuelve a atenderlo.
+        Ambos casos quedan en el historial y notifican a los involucrados.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Conformidad'
+      responses:
+        '200':
+          description: Conformidad registrada; `data.status` es `completado` o `en proceso`.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaTicket'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /tickets/{ticketId}/sla:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Ciclo de vida]
+      operationId: obtenerSla
+      summary: Consultar el SLA del ticket
+      description: |
+        Cualquier usuario que vea el ticket. Devuelve los plazos y el semáforo calculado al momento de la consulta.
+        Si el ticket aún no tiene SLA responde 404. El mismo objeto aparece, de solo lectura, en `Ticket.sla`.
+      responses:
+        '200':
+          description: SLA vigente del ticket.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaSla'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    put:
+      tags: [Ciclo de vida]
+      operationId: definirSla
+      summary: Definir o reemplazar el SLA del ticket
+      description: |
+        Solo `admin` y `super-admi`. **Única vía para escribir el SLA**: `PATCH /tickets/{ticketId}` no acepta
+        campos de SLA, así el plazo no tiene dos versiones. Reemplaza el SLA vigente (idempotente).
+        El plazo se indica en `totalMinutos` o en `dias` y se divide en fases verde, amarilla y roja según los
+        porcentajes (por defecto 60/30/10).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SlaDefinir'
+      responses:
+        '200':
+          description: SLA definido.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaSla'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /tickets/{ticketId}/historial:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Historial y comentarios]
+      operationId: obtenerHistorial
+      summary: Consultar el historial del ticket
+      description: Cambios de estado, prioridad, asignaciones y comentarios, del más reciente al más antiguo.
+      responses:
+        '200':
+          description: Historial del ticket.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaHistorial'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /tickets/{ticketId}/comentarios:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [Historial y comentarios]
+      operationId: agregarComentario
+      summary: Agregar un comentario y/o adjuntos
+      description: |
+        Creador, solicitante, agente asignado, `admin` o `super-admi`. Se requiere `mensaje` o al menos un archivo.
+        No se comenta un ticket `completado` (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ComentarioCrear'
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                mensaje: { type: string, maxLength: 2000 }
+                archivos:
+                  type: array
+                  maxItems: 3
+                  items: { type: string, contentMediaType: application/octet-stream }
+      responses:
+        '201':
+          description: Comentario registrado en el historial.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaHistorialItem'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '413': { $ref: '#/components/responses/ArchivoMuyGrande' }
+        '415': { $ref: '#/components/responses/TipoNoSoportado' }
+        '422': { $ref: '#/components/responses/ArchivoMalicioso' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/ServicioNoDisponible' }
+
+  /tickets/{ticketId}/adjuntos:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Historial y comentarios]
+      operationId: listarAdjuntos
+      summary: Listar los adjuntos del ticket
+      description: Todos los archivos del ticket (registro inicial, comentarios y adjuntos agregados), del más antiguo al más reciente.
+      responses:
+        '200':
+          description: Adjuntos del ticket.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaListaAdjuntos'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    post:
+      tags: [Historial y comentarios]
+      operationId: registrarAdjuntos
+      summary: Registrar adjuntos en el ticket
+      description: |
+        Cualquier usuario que vea el ticket. Campo multipart `archivos`, de 1 a 3 archivos de hasta 5 MB
+        (jpg, png, pdf, docx, xlsx). Se verifica que el **contenido real** coincida con la extensión
+        (un ejecutable renombrado a `.pdf` responde 415). Los archivos se guardan con un nombre aleatorio
+        y quedan registrados en el historial. No se agregan adjuntos a un ticket `completado` (409).
+        `Location` apunta al primer archivo registrado.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archivos]
+              properties:
+                archivos:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  items: { type: string, contentMediaType: application/octet-stream }
+      responses:
+        '201':
+          description: Adjuntos registrados.
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaListaAdjuntos'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '413': { $ref: '#/components/responses/ArchivoMuyGrande' }
+        '415': { $ref: '#/components/responses/TipoNoSoportado' }
+        '422': { $ref: '#/components/responses/ArchivoMalicioso' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/ServicioNoDisponible' }
+
+  /tickets/{ticketId}/adjuntos/{archivo}:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - name: archivo
+        in: path
+        required: true
+        description: Nombre del archivo tal como figura en `archivoNombre` o en el historial.
+        schema: { type: string, maxLength: 200 }
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Historial y comentarios]
+      operationId: descargarAdjunto
+      summary: Descargar un adjunto del ticket
+      description: |
+        Antes de entregar el archivo se recalcula su SHA-512 y se compara con el registrado al subirlo
+        (`huellas` en la lista de adjuntos). Si no coincide, el archivo fue modificado fuera de la
+        aplicación y se responde 409 en lugar de entregarlo.
+      responses:
+        '200':
+          description: Contenido del archivo.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+            Repr-Digest:
+              description: Huellas SHA-256 y SHA-512 del contenido entregado (RFC 9530, valores en base64).
+              schema: { type: string, examples: ['sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:, sha-512=:...:'] }
+          content:
+            application/octet-stream:
+              schema: { type: string, contentMediaType: application/octet-stream }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /tickets/{ticketId}/constancia:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Tickets]
+      operationId: obtenerConstancia
+      summary: Constancia de conformidad firmada digitalmente
+      description: |
+        Documento que acredita que el solicitante dio su conformidad y cerró el ticket (estado `completado`).
+        Incluye los datos del ticket, la empresa (RUC) y las huellas SHA-256/SHA-512 de los adjuntos, y va
+        firmado con ECDSA P-384 / SHA-384 por el certificado de firma del Servicio de Tickets (emitido por la
+        CA del laboratorio). Se verifica sin la API:
+
+        ```
+        jq -r .data.firma.certificado constancia.json > firma.crt
+        jq -j .data.firma.canonico constancia.json > canonico.json
+        jq -r .data.firma.valor constancia.json | base64 -d > firma.der
+        openssl x509 -in firma.crt -pubkey -noout > firma.pub
+        openssl dgst -sha384 -verify firma.pub -signature firma.der canonico.json
+        ```
+      responses:
+        '200':
+          description: Constancia firmada.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaConstancia' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/ServicioNoDisponible' }
+
+  /notificaciones:
+    get:
+      tags: [Notificaciones]
+      operationId: listarNotificaciones
+      summary: Listar mis notificaciones
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - name: read
+          in: query
+          description: Filtra por leídas (`true`) o no leídas (`false`).
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Página de notificaciones del usuario autenticado.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaListaNotificaciones'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+    patch:
+      tags: [Notificaciones]
+      operationId: marcarNotificaciones
+      summary: Marcar mis notificaciones como leídas o no leídas
+      description: |
+        Actualización parcial de la colección. Aplica `read` a **todas las notificaciones del usuario autenticado**
+        (nunca a las de otros usuarios); con `?ticketId=` se limita a las de ese ticket.
+        Es idempotente: repetirla no cambia nada y `actualizadas` vale 0. Devuelve cuántas cambiaron y cuántas
+        quedan sin leer. Para una sola notificación use `PATCH /notificaciones/{notificacionId}`.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - name: ticketId
+          in: query
+          required: false
+          description: Limita el cambio a las notificaciones de este ticket.
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificacionActualizar'
+      responses:
+        '200':
+          description: Resultado de la actualización.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaActualizacionMasiva'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /notificaciones/{notificacionId}:
+    parameters:
+      - name: notificacionId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+      - $ref: '#/components/parameters/RequestId'
+    patch:
+      tags: [Notificaciones]
+      operationId: marcarNotificacion
+      summary: Marcar una notificación como leída o no leída
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificacionActualizar'
+      responses:
+        '200':
+          description: Notificación actualizada.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaNotificacion'
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /health:
+    servers:
+      - url: https://tickets-service:3001
+        description: Servicio de tickets directo (red interna de Docker)
+    get:
+      tags: [Monitoreo]
+      operationId: verificarSaludTickets
+      summary: Verificación de salud del servicio
+      description: Público. Comprueba la conexión con la base de datos. Responde 503 si alguna dependencia falla.
+      security: []
+      responses:
+        '200':
+          description: Servicio saludable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salud'
+        '503':
+          description: Servicio no saludable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salud'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Token de acceso emitido por **Keycloak** (realm `danyris`, OpenID Connect). Firmado con **RS256**;
+        la API valida firma (claves públicas del realm, JWKS), emisor, audiencia `danyris-api` y vencimiento
+        (5 minutos). Claims usados: `usuarioId`, `empresaId`, `empresaRuc` y `roles`.
+    keycloak:
+      type: oauth2
+      description: |
+        Inicio de sesión en Keycloak con el flujo de código de autorización + PKCE (S256). En Swagger UI use
+        **Authorize** con el cliente público `danyris-swagger`; se pedirá la contraseña y el código TOTP.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://localhost:8443/realms/danyris/protocol/openid-connect/auth
+          tokenUrl: https://localhost:8443/realms/danyris/protocol/openid-connect/token
+          scopes:
+            openid: Identidad OpenID Connect
+
+  headers:
+    X-Request-Id:
+      description: Identificador de correlación de la solicitud (se genera si el cliente no lo envía).
+      schema: { type: string, maxLength: 100 }
+    Location:
+      description: URI del recurso creado.
+      schema: { type: string, format: uri-reference }
+
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Identificador de correlación opcional enviado por el consumidor.
+      schema: { type: string, maxLength: 100 }
+    Page:
+      name: page
+      in: query
+      description: Número de página (desde 1).
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      name: limit
+      in: query
+      description: Elementos por página (máximo 100).
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    TicketId:
+      name: ticketId
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    UsuarioId:
+      name: usuarioId
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    EmpresaId:
+      name: empresaId
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+
+  responses:
+    Validacion:
+      description: Datos de entrada inválidos o mal formados.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+          examples:
+            faltaTitulo:
+              value:
+                type: urn:danyris:problema:validacion
+                title: Datos de entrada inválidos
+                status: 400
+                detail: La solicitud contiene 1 error de validación.
+                instance: /api/v1/tickets
+                requestId: 2b1f6c1e-3c7a-4a51-9d0e-6a4f0c2f7b10
+                errors:
+                  - { campo: title, mensaje: title no debe estar vacío }
+    NoAutenticado:
+      description: Token ausente, inválido, vencido, de otro emisor/audiencia, o cuenta deshabilitada.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    SinPermiso:
+      description: El rol del usuario no permite la operación.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    NoEncontrado:
+      description: El recurso no existe o pertenece a otra empresa.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    Conflicto:
+      description: La operación no es válida en el estado actual del recurso, o el recurso ya existe.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+          examples:
+            transicion:
+              value:
+                type: urn:danyris:problema:transicion-invalida
+                title: Transición de estado no permitida
+                status: 409
+                detail: 'No se puede pasar de "no iniciado" a "completado".'
+                instance: /api/v1/tickets/15/estado
+                requestId: 7c0d1d9a-2f3e-4e0f-8f7e-1f0c2b3a4d5e
+    NoProcesable:
+      description: La solicitud es válida en forma pero hace referencia a datos inexistentes o inconsistentes.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    ArchivoMuyGrande:
+      description: Algún archivo supera los 5 MB o se enviaron más de 3.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    ArchivoMalicioso:
+      description: |
+        Datos inconsistentes (tipo `no-procesable`) o, en una carga de archivos, un adjunto rechazado por el
+        análisis antimalware (tipo `archivo-malicioso`, control 8.7): no se registra ningún archivo de la solicitud.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    TipoNoSoportado:
+      description: Tipo de archivo no permitido.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    LimiteExcedido:
+      description: Se superó el límite de 100 solicitudes por minuto (aplicado por el API Gateway).
+      headers:
+        Retry-After:
+          description: Segundos a esperar antes de reintentar.
+          schema: { type: integer }
+        RateLimit-Policy:
+          description: |
+            Política aplicada (borrador IETF draft-ietf-httpapi-ratelimit-headers-08): nombre, cuota `q` y
+            ventana `w` en segundos. Ej.: `"por-usuario"; q=100; w=60`. El gateway la envía en todas las respuestas.
+          schema: { type: string }
+        RateLimit:
+          description: 'Estado de la cuota: solicitudes restantes `r` y segundos hasta reiniciar `t`. Ej.: `"por-usuario"; r=0; t=42`.'
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    ServicioNoDisponible:
+      description: Una dependencia no respondió (por ejemplo, Keycloak al sincronizar la cuenta). No se guardó ningún cambio.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    ErrorInterno:
+      description: Falla no prevista. No se exponen detalles internos.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+
+  schemas:
+    Problema:
+      type: object
+      description: Detalle de error según RFC 9457 (Problem Details for HTTP APIs).
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          description: URI que identifica el tipo de problema.
+          examples: [urn:danyris:problema:no-encontrado]
+        title: { type: string, description: Resumen legible del tipo de problema. }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string, description: Explicación específica de esta ocurrencia. }
+        instance: { type: string, format: uri-reference, description: Ruta de la solicitud que falló. }
+        requestId: { type: string, description: Identificador de correlación. }
+        errors:
+          type: array
+          description: Errores por campo (solo en validaciones).
+          items:
+            type: object
+            required: [campo, mensaje]
+            properties:
+              campo: { type: string }
+              mensaje: { type: string }
+
+    Meta:
+      type: object
+      required: [requestId]
+      properties:
+        requestId: { type: string }
+        advertencias:
+          type: array
+          description: Avisos no bloqueantes (por ejemplo, un servicio dependiente no respondió).
+          items: { type: string }
+    MetaPaginada:
+      type: object
+      required: [requestId, page, limit, total, totalPages]
+      properties:
+        requestId: { type: string }
+        page: { type: integer, minimum: 1 }
+        limit: { type: integer, minimum: 1 }
+        total: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+        advertencias:
+          type: array
+          items: { type: string }
+
+    Rol:
+      type: string
+      enum: [super-admi, admin, user, ti]
+    EstadoTicket:
+      type: string
+      enum: [no iniciado, asignado, en proceso, resuelto, completado]
+    Prioridad:
+      type: string
+      enum: [muy_bajo, bajo, media, alta, muy_alta]
+    Categoria:
+      type: string
+      description: Se aceptan también en minúsculas; el servicio las normaliza a mayúsculas.
+      enum: [MANTENIMIENTO, HARDWARE, SOFTWARE, REDES, OTROS]
+    TipoTicket:
+      type: string
+      enum: [requerimiento, incidencia, consulta]
+    Ruc:
+      type: string
+      pattern: '^\d{11}$'
+      examples: ['20512345678']
+
+    Sesion:
+      type: object
+      required: [usuario, empresa, token]
+      properties:
+        usuario: { $ref: '#/components/schemas/Usuario' }
+        empresa:
+          oneOf:
+            - $ref: '#/components/schemas/Empresa'
+            - type: 'null'
+        token:
+          type: object
+          required: [emisor, cliente, expira, cuentaKeycloak]
+          properties:
+            emisor: { type: [string, 'null'], description: 'Claim iss: realm de Keycloak que emitió el token.' }
+            cliente: { type: [string, 'null'], description: 'Claim azp: cliente OIDC que solicitó el token.' }
+            expira: { type: [string, 'null'], format: date-time }
+            cuentaKeycloak: { type: [string, 'null'], description: 'Claim sub: id. de la cuenta en Keycloak.' }
+
+    Empresa:
+      type: object
+      required: [id, razonSocial, ruc, telefono, correoContacto]
+      properties:
+        id: { type: integer }
+        razonSocial: { type: string }
+        ruc: { $ref: '#/components/schemas/Ruc' }
+        telefono: { type: string }
+        correoContacto: { type: string, format: email }
+        logo: { type: [string, 'null'] }
+    EmpresaCrear:
+      type: object
+      required: [razonSocial, ruc, telefono, correoContacto, admin]
+      additionalProperties: false
+      properties:
+        razonSocial: { type: string, minLength: 3, maxLength: 150 }
+        ruc: { $ref: '#/components/schemas/Ruc' }
+        telefono: { type: string, minLength: 7, maxLength: 15 }
+        correoContacto: { type: string, format: email }
+        logo: { type: string, maxLength: 300 }
+        admin:
+          type: object
+          required: [username, email, password]
+          additionalProperties: false
+          properties:
+            username: { type: string, minLength: 3, maxLength: 60 }
+            email: { type: string, format: email }
+            password: { type: string, minLength: 12, maxLength: 64, description: Contraseña temporal del administrador en Keycloak. }
+            smtpPassword: { type: string, maxLength: 100, description: Contraseña de aplicación para el envío de correos (opcional). }
+    EmpresaActualizar:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        razonSocial: { type: string, minLength: 3, maxLength: 150 }
+        telefono: { type: string, minLength: 7, maxLength: 15 }
+        correoContacto: { type: string, format: email }
+        logo: { type: [string, 'null'], maxLength: 300 }
+    EmpresaRegistrada:
+      type: object
+      required: [empresa, admin]
+      properties:
+        empresa: { $ref: '#/components/schemas/Empresa' }
+        admin: { $ref: '#/components/schemas/Usuario' }
+
+    UsuarioResumen:
+      type: object
+      required: [id, username, email, role]
+      properties:
+        id: { type: integer }
+        username: { type: string }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/Rol' }
+    Usuario:
+      type: object
+      required: [id, username, email, role, isActive, empresaId]
+      properties:
+        id: { type: integer }
+        username: { type: string }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/Rol' }
+        isActive: { type: boolean }
+        empresaId: { type: [integer, 'null'] }
+    UsuarioCrear:
+      type: object
+      required: [username, email, password, role]
+      additionalProperties: false
+      properties:
+        username: { type: string, minLength: 3, maxLength: 60 }
+        email: { type: string, format: email, maxLength: 120 }
+        password:
+          type: string
+          minLength: 12
+          maxLength: 64
+          description: |
+            Contraseña **temporal** que se registra en Keycloak (política del realm: 12 a 64 caracteres y no estar en
+            la lista de prohibidas; si no la cumple responde 400/422). En el primer ingreso el usuario debe cambiarla
+            y configurar su TOTP. El Servicio de Tickets no guarda contraseñas.
+        role:
+          type: string
+          enum: [admin, user, ti]
+    UsuarioActualizar:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        username: { type: string, minLength: 3, maxLength: 60 }
+        email: { type: string, format: email, maxLength: 120 }
+        password: { type: string, minLength: 12, maxLength: 64, description: 'Restablece la contraseña como temporal en Keycloak (se exige cambiarla en el siguiente ingreso).' }
+        role: { $ref: '#/components/schemas/Rol' }
+        isActive: { type: boolean }
+
+    GarantiaResumen:
+      type: object
+      description: Garantía obtenida del Servicio de Clientes y Activos.
+      required: [recurso, enGarantia, fechaConsulta]
+      properties:
+        recurso:
+          type: object
+          required: [tipo, id]
+          properties:
+            tipo: { type: string, enum: [ACTIVO, SERVICIO] }
+            id: { type: string }
+        fechaConsulta: { type: string, format: date }
+        enGarantia: { type: boolean }
+        fechaInicio: { type: [string, 'null'], format: date }
+        fechaFin: { type: [string, 'null'], format: date }
+        diasRestantes: { type: [integer, 'null'] }
+        cobertura: { type: [string, 'null'] }
+
+    Ticket:
+      type: object
+      required: [id, title, description, status, prioridad, categoria, tipo, empresaId, createdAt, updatedAt,
+                 creator, usuarioSolicitante, assignedTo, archivoNombre, confirmadoPorUsuario, rechazadoPorUsuario,
+                 activoSerie, servicioCodigo, sla]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        description: { type: string }
+        status: { $ref: '#/components/schemas/EstadoTicket' }
+        prioridad: { $ref: '#/components/schemas/Prioridad' }
+        categoria: { $ref: '#/components/schemas/Categoria' }
+        tipo: { $ref: '#/components/schemas/TipoTicket' }
+        empresaId: { type: [integer, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        startedAt: { type: [string, 'null'], format: date-time, description: Momento en que pasó por primera vez a "en proceso". }
+        creator:
+          oneOf:
+            - $ref: '#/components/schemas/UsuarioResumen'
+            - type: 'null'
+        usuarioSolicitante:
+          oneOf:
+            - $ref: '#/components/schemas/UsuarioResumen'
+            - type: 'null'
+        assignedTo:
+          oneOf:
+            - $ref: '#/components/schemas/UsuarioResumen'
+            - type: 'null'
+        archivoNombre:
+          type: array
+          items: { type: string }
+        confirmadoPorUsuario: { type: boolean }
+        fechaConfirmacion: { type: [string, 'null'], format: date-time }
+        rechazadoPorUsuario: { type: boolean }
+        fechaRechazo: { type: [string, 'null'], format: date-time }
+        activoSerie: { type: [string, 'null'], description: Número de serie del equipo afectado (Servicio de Clientes y Activos). }
+        servicioCodigo: { type: [string, 'null'], description: Código del servicio contratado afectado. }
+        sla:
+          description: SLA de solo lectura (se escribe únicamente con PUT /tickets/{ticketId}/sla). `null` si no tiene.
+          oneOf:
+            - $ref: '#/components/schemas/Sla'
+            - type: 'null'
+    TicketDetalle:
+      allOf:
+        - $ref: '#/components/schemas/Ticket'
+        - type: object
+          required: [garantia]
+          properties:
+            garantia:
+              oneOf:
+                - $ref: '#/components/schemas/GarantiaResumen'
+                - type: 'null'
+    TicketCrear:
+      type: object
+      required: [title, description]
+      properties:
+        title: { type: string, minLength: 3, maxLength: 150 }
+        description: { type: string, minLength: 3, maxLength: 5000 }
+        tipo: { $ref: '#/components/schemas/TipoTicket' }
+        prioridad: { $ref: '#/components/schemas/Prioridad' }
+        categoria: { $ref: '#/components/schemas/Categoria' }
+        usuarioSolicitanteId:
+          type: integer
+          minimum: 1
+          description: Solo `admin`/`super-admi`; registra el ticket a nombre de un usuario de su empresa.
+        activoSerie: { type: string, minLength: 3, maxLength: 40 }
+        servicioCodigo: { type: string, minLength: 3, maxLength: 20 }
+    TicketActualizar:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 3, maxLength: 150 }
+        description: { type: string, minLength: 3, maxLength: 5000 }
+        prioridad: { $ref: '#/components/schemas/Prioridad' }
+        categoria: { $ref: '#/components/schemas/Categoria' }
+        tipo: { $ref: '#/components/schemas/TipoTicket' }
+        activoSerie: { type: [string, 'null'], maxLength: 40 }
+        servicioCodigo: { type: [string, 'null'], maxLength: 20 }
+    CambioEstado:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { $ref: '#/components/schemas/EstadoTicket' }
+        mensaje: { type: string, maxLength: 2000 }
+    Asignacion:
+      type: object
+      required: [assignedToId]
+      additionalProperties: false
+      properties:
+        assignedToId: { type: integer, minimum: 1 }
+    Conformidad:
+      type: object
+      required: [conforme]
+      additionalProperties: false
+      properties:
+        conforme: { type: boolean }
+        mensaje: { type: string, maxLength: 2000 }
+    Sla:
+      type: object
+      description: Plazos del ticket y semáforo calculado en el momento de la consulta.
+      required: [totalMinutos, inicio, finVerde, finAmarillo, vencimiento, semaforo]
+      additionalProperties: false
+      properties:
+        totalMinutos: { type: integer, minimum: 1 }
+        inicio: { type: string, format: date-time }
+        finVerde: { type: [string, 'null'], format: date-time }
+        finAmarillo: { type: [string, 'null'], format: date-time }
+        vencimiento: { type: string, format: date-time }
+        semaforo: { type: string, enum: [verde, amarillo, rojo, vencido] }
+    SlaDefinir:
+      type: object
+      additionalProperties: false
+      description: Debe indicarse `totalMinutos` o `dias`.
+      anyOf:
+        - required: [totalMinutos]
+        - required: [dias]
+      properties:
+        totalMinutos: { type: integer, minimum: 1, maximum: 525600 }
+        dias: { type: integer, minimum: 1, maximum: 365 }
+        greenPct: { type: number, minimum: 0, maximum: 1 }
+        yellowPct: { type: number, minimum: 0, maximum: 1 }
+        redPct: { type: number, minimum: 0, maximum: 1 }
+
+    HistorialItem:
+      type: object
+      required: [id, fecha, actualizadoPor, statusAnterior, statusNuevo, prioridadAnterior, prioridadNueva, mensaje, adjuntoNombre]
+      properties:
+        id: { type: integer }
+        fecha: { type: string, format: date-time }
+        actualizadoPor:
+          oneOf:
+            - $ref: '#/components/schemas/UsuarioResumen'
+            - type: 'null'
+        statusAnterior: { type: [string, 'null'] }
+        statusNuevo: { type: [string, 'null'] }
+        prioridadAnterior: { type: [string, 'null'] }
+        prioridadNueva: { type: [string, 'null'] }
+        mensaje: { type: [string, 'null'] }
+        adjuntoNombre:
+          type: array
+          items: { type: string }
+    ComentarioCrear:
+      type: object
+      required: [mensaje]
+      additionalProperties: false
+      properties:
+        mensaje: { type: string, minLength: 1, maxLength: 2000 }
+
+    Notificacion:
+      type: object
+      required: [id, message, type, read, createdAt, ticketId]
+      properties:
+        id: { type: integer }
+        message: { type: string }
+        type:
+          type: string
+          enum: [ticket_created, ticket_assigned, status_changed, comment_added, ticket_confirmed, ticket_rejected, sla_alert]
+        read: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        ticketId: { type: [integer, 'null'] }
+    NotificacionActualizar:
+      type: object
+      required: [read]
+      additionalProperties: false
+      properties:
+        read: { type: boolean }
+
+    Salud:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, error, shutting_down] }
+        info: { type: object }
+        error: { type: object }
+        details: { type: object }
+
+    RespuestaSesion:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Sesion' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaEmpresa:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Empresa' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaEmpresaRegistrada:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/EmpresaRegistrada' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaListaEmpresas:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Empresa' }
+        meta: { $ref: '#/components/schemas/MetaPaginada' }
+    RespuestaUsuario:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Usuario' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaListaUsuarios:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Usuario' }
+        meta: { $ref: '#/components/schemas/MetaPaginada' }
+    RespuestaTicket:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Ticket' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaTicketDetalle:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/TicketDetalle' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaListaTickets:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Ticket' }
+        meta: { $ref: '#/components/schemas/MetaPaginada' }
+    RespuestaHistorial:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/HistorialItem' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaHistorialItem:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/HistorialItem' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaListaNotificaciones:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Notificacion' }
+        meta: { $ref: '#/components/schemas/MetaPaginada' }
+    RespuestaNotificacion:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Notificacion' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaActualizacionMasiva:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [read, ticketId, actualizadas, noLeidas]
+          additionalProperties: false
+          properties:
+            read: { type: boolean, description: Valor aplicado. }
+            ticketId: { type: [integer, 'null'], description: 'Ticket al que se limitó el cambio, o null si fueron todas.' }
+            actualizadas: { type: integer, minimum: 0, description: Notificaciones que cambiaron de estado. }
+            noLeidas: { type: integer, minimum: 0, description: Notificaciones que quedan sin leer. }
+        meta: { $ref: '#/components/schemas/Meta' }
+    RespuestaSla:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Sla' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    Adjunto:
+      type: object
+      required: [nombre, url, tipo, tamanoBytes, origen, fecha, subidoPor]
+      properties:
+        nombre: { type: string, description: Nombre con que se guardó (aleatorio). }
+        url: { type: string, description: Ruta de descarga a través del gateway. }
+        tipo: { type: string, description: Tipo de contenido. }
+        tamanoBytes: { type: [integer, 'null'] }
+        origen: { type: string, enum: [registro, comentario, adjunto] }
+        fecha: { type: string, format: date-time }
+        subidoPor:
+          oneOf:
+            - $ref: '#/components/schemas/UsuarioResumen'
+            - type: 'null'
+        huellas:
+          description: SHA-256 y SHA-512 (hex) calculados al recibir el archivo; `null` en adjuntos anteriores a este registro.
+          oneOf:
+            - $ref: '#/components/schemas/Huellas'
+            - type: 'null'
+    Huellas:
+      type: object
+      required: [sha256, sha512]
+      properties:
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        sha512: { type: string, pattern: '^[0-9a-f]{128}$' }
+    RespuestaConstancia:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/ConstanciaFirmada' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    ConstanciaFirmada:
+      type: object
+      required: [documento, firma]
+      properties:
+        documento:
+          type: object
+          required: [tipo, version, emitida, emisor, ticket, empresa, conformidad, adjuntos]
+          properties:
+            tipo: { const: constancia-de-conformidad }
+            version: { type: integer }
+            emitida: { type: string, format: date-time }
+            emisor: { type: string }
+            ticket:
+              type: object
+              required: [id, uri, titulo, estado]
+              properties:
+                id: { type: integer }
+                uri: { type: string, format: uri, description: 'URI del ticket en el modelo RDF (https://danyris.test/tickets/{id}).' }
+                titulo: { type: string }
+                tipo: { type: string }
+                categoria: { type: string }
+                prioridad: { type: string }
+                estado: { const: completado }
+                registrado: { type: string, format: date-time }
+                completado: { type: [string, 'null'], format: date-time }
+                activoSerie: { type: [string, 'null'] }
+                servicioCodigo: { type: [string, 'null'] }
+            empresa:
+              type: object
+              properties:
+                id: { type: [integer, 'null'] }
+                ruc: { type: [string, 'null'], pattern: '^[0-9]{11}$' }
+            conformidad:
+              type: object
+              properties:
+                registradaPor:
+                  type: [object, 'null']
+                  properties:
+                    id: { type: integer }
+                    nombre: { type: string }
+                mensaje: { type: [string, 'null'] }
+            adjuntos:
+              type: array
+              items:
+                type: object
+                properties:
+                  nombre: { type: string }
+                  sha256: { type: [string, 'null'] }
+                  sha512: { type: [string, 'null'] }
+        firma:
+          type: object
+          required: [algoritmo, valor, canonico, certificado, emisor, huellaCertificadoSha256]
+          properties:
+            algoritmo: { const: ECDSA-P384-SHA384 }
+            valor: { type: string, contentEncoding: base64, description: Firma DER sobre los bytes UTF-8 de `canonico`. }
+            canonico: { type: string, description: JSON del documento con las claves ordenadas (lo que se firmó). }
+            certificado: { type: string, description: Certificado X.509 (PEM) del firmante. }
+            emisor: { type: string, description: CA que emitió el certificado del firmante. }
+            huellaCertificadoSha256: { type: string }
+    RespuestaListaAdjuntos:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Adjunto' }
+        meta: { $ref: '#/components/schemas/Meta' }

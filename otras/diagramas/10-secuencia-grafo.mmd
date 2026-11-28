@@ -1,0 +1,31 @@
+---
+title: Sincronización del grafo y consulta con degradación (Avance 9)
+---
+sequenceDiagram
+  autonumber
+  actor Admin as Administrador (empresa)
+  participant G as API Gateway
+  participant S as Servicio Semántico
+  participant T as Servicio de Tickets
+  participant A as Servicio de Clientes y Activos
+  participant F as Fuseki (TDB2)
+  Admin->>G: POST /semantica/sincronizaciones (token)
+  G->>S: reenvía (token validado)
+  par lectura con el token del usuario
+    S->>T: GET /tickets?page=n
+    S->>A: GET /clientes · /proveedores · /activos · /servicios · /garantias
+  end
+  S->>S: mapeo a RDF + inferencias (SolicitudDeGarantia)
+  S->>F: PUT /data?graph=grafos/empresas/{id} (idempotente)
+  S-->>Admin: 201 {grafo, triples, inferencias}
+  Note over S,F: Consultas: SPARQL con FROM grafo de la empresa + ontología
+  Admin->>G: GET /semantica/tickets/{id}/contexto
+  G->>S: reenvía
+  alt Fuseki disponible
+    S->>F: SELECT … (reintentos con espera exponencial)
+    S-->>Admin: 200 {fuente: grafo}
+  else Fuseki caído o circuito abierto
+    S->>T: GET /tickets/{id}
+    S->>A: GET /activos/{serie}/garantias
+    S-->>Admin: 200 {fuente: api, degradado: true}
+  end

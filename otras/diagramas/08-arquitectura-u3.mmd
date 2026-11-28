@@ -1,0 +1,64 @@
+---
+title: Arquitectura implementada en la U3 (docker compose, todo con TLS)
+---
+flowchart LR
+  U(["Navegador"]) -- "HTTPS :4443 (TLS 1.3)" --> F
+  U -- "OIDC + PKCE · TOTP / WebAuthn<br/>HTTPS :8443" --> KP
+  ADM(["Administrador<br/>(este equipo)"]) -- "127.0.0.1:8444 /admin" --> K
+  ADM -- "127.0.0.1:5601" --> WD
+  P(["Postman · pruebas"]) -- "HTTPS :3443 + token" --> G
+  subgraph DC["Docker Compose — red interna (TLS en cada salto)"]
+    F["Consumidor web · Next.js (BFF)<br/>cookies HttpOnly AES-256-GCM"]
+    KP["Keycloak público :8443 (proxy)<br/>bloquea /admin y realm master"]
+    K["Keycloak 26.8.2<br/>realm danyris · RS256 (RSA 3072)"]
+    G["API Gateway · NestJS :3443<br/>valida JWT (JWKS) · 100/min · HSTS<br/>/docs · /health (semántica opcional)"]
+    T["Servicio de Tickets :3001<br/>RLS por empresa · SHA-256/512<br/>constancias firmadas"]
+    A["Servicio de Clientes y Activos :3002"]
+    S["Servicio Semántico :3003<br/>ontología · mapeo RDF · SPARQL<br/>reintentos + circuito"]
+    B["Respaldos (cada hora)<br/>AES-256-GCM · ECDSA P-384"]
+    DT[("PostgreSQL<br/>tickets_db")]
+    DA[("PostgreSQL<br/>activos_db")]
+    DK[("PostgreSQL<br/>keycloak_db")]
+    subgraph RA["red-antivirus (puente aislado)"]
+      AV["ClamAV 1.4 (clamd)<br/>análisis INSTREAM"]
+    end
+    subgraph MON["perfil monitoreo · Wazuh 4.14.10"]
+      WM["Manager<br/>23 reglas DANYRIS"]
+      WI[("Indexador")]
+      WD["Dashboard"]
+    end
+    subgraph RS["red-semantica (interna, sin salida)"]
+      FU[("Apache Jena Fuseki 6.2.0<br/>TDB2 · un grafo por empresa")]
+    end
+    F -- "/api/v1 + token" --> G
+    F -- "código → tokens" --> K
+    KP --> K
+    T -- "adjuntos" --> AV
+    G -. "registro de accesos" .-> WM
+    T -. "eventos de seguridad" .-> WM
+    K -. "eventos de inicio de sesión" .-> WM
+    KP -. "intentos a /admin" .-> WM
+    DT -. "registro (auditoría)" .-> WM
+    WM --> WI
+    WD --> WI
+    G --> T
+    G --> A
+    G --> S
+    G -. "JWKS" .-> K
+    T -- "TLS verify-full" --> DT
+    A -- "TLS verify-full" --> DA
+    K -- "TLS verify-full" --> DK
+    T -. "REST + token" .-> A
+    T -. "Admin API (alta de cuentas)" .-> K
+    S -- "REST + token del usuario<br/>(lee tickets y activos)" --> T
+    S -- "REST + token del usuario" --> A
+    S -- "SPARQL 1.1 · Graph Store" --> FU
+    B -- "pg_dump (solo lectura)" --> DT
+    B --> DA
+    B --> DK
+  end
+  SEC[["apis/secretos (npm run preparar)<br/>CA + certificados OpenSSL · secretos de Docker"]] -.-> DC
+  classDef nuevo fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef seg fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  class S,FU nuevo
+  class K,KP,B,SEC,AV,WM,WI,WD seg

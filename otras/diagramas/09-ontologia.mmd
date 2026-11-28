@@ -1,0 +1,43 @@
+---
+title: Ontología DANYRIS (https://danyris.test/ontologia#) — clases, equivalencias y propiedades
+---
+classDiagram
+  direction LR
+  class Organizacion { ruc : xsd:string }
+  class Empresa
+  class Cliente
+  class Proveedor
+  class Usuario { foaf:name }
+  class Activo { schema:serialNumber; schema:brand; schema:model; tipoActivo; fechaVenta : xsd:date }
+  class Servicio { schema:name; estadoServicio }
+  class Garantia { origenGarantia; vigenteDesde : xsd:date; vigenteHasta : xsd:date }
+  class Ticket { dcterms:title; registradoEn : xsd:dateTime; conformidad : xsd:boolean }
+  class Incidencia
+  class Requerimiento
+  class Consulta
+  class SolicitudDeGarantia { inferida al sincronizar }
+  class Reclamo { owl:equivalentClass Incidencia }
+  class Caso { owl:equivalentClass Ticket }
+  class Concepto { skos:Concept · estados, prioridades, categorías }
+
+  Organizacion <|-- Empresa
+  Organizacion <|-- Cliente
+  Organizacion <|-- Proveedor
+  Ticket <|-- Incidencia
+  Ticket <|-- Requerimiento
+  Ticket <|-- Consulta
+  Incidencia <|-- SolicitudDeGarantia
+  Incidencia .. Reclamo : ≡
+  Ticket .. Caso : ≡
+
+  Ticket --> Empresa : perteneceA
+  Ticket --> Activo : sobreActivo
+  Ticket --> Servicio : sobreServicio
+  Ticket --> Usuario : registradoPor / asignadoA
+  Ticket --> Concepto : estado / prioridad / categoria
+  Empresa --> Cliente : esCliente
+  Activo --> Cliente : cliente
+  Servicio --> Cliente : cliente
+  Activo --> Proveedor : proveedor
+  Garantia --> Activo : cubre (inversa tieneGarantia)
+  SolicitudDeGarantia --> Garantia : garantiaAplicable

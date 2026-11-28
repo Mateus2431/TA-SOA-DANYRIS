@@ -1,0 +1,6 @@
+﻿serie;tipo;marca;modelo;clienteRuc;proveedorRuc;fechaVenta;comprobante;observaciones
+hp-415-zz01;impresora;HP;Smart Tank 515;20587654321;20100123456;15/09/2026;F001-000361;Mostrador
+LEN-IP3-ZZ02;laptop;Lenovo;IdeaPad 3;20587654321;20203456789;2026-09-20;F001-000362;Gerencia
+HP-M404-7X2K91;IMPRESORA;HP;LaserJet Pro M404dn;20512345678;20100123456;2025-11-16;F001-000231;Área de caja (actualizado)
+SIN-CLIENTE-01;LAPTOP;Dell;Latitude 3440;20111111111;20100123456;2026-09-01;F001-000363;
+X;TABLET;Samsung;Tab A9;20587654321;;31/02/2026;;

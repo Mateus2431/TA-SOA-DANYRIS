@@ -1,0 +1,20 @@
+---
+title: Arquitectura implementada en la U2 (docker compose)
+---
+flowchart LR
+  U(["Consumidor web<br/>Next.js :4000"]) -- "HTTPS/HTTP + JWT<br/>JSON" --> G
+  P(["Postman / Newman"]) --> G
+  subgraph DC["Docker Compose — red interna"]
+    G["API Gateway · NestJS :3000<br/>valida JWT · límite 100/min · login 10/min<br/>X-Request-Id · CORS · /docs · /health"]
+    T["Servicio de Tickets · NestJS :3001<br/>/api/v1 auth, empresas, usuarios,<br/>tickets, notificaciones"]
+    A["Servicio de Clientes y Activos · NestJS :3002<br/>/api/v1 clientes, proveedores, activos,<br/>servicios, garantías, importaciones"]
+    DT[("PostgreSQL<br/>tickets_db")]
+    DA[("PostgreSQL<br/>activos_db")]
+    G -- "/auth /empresas /usuarios<br/>/tickets /notificaciones" --> T
+    G -- "/clientes /proveedores /activos<br/>/servicios /garantias /importaciones" --> A
+    T -- "SQL" --> DT
+    A -- "SQL" --> DA
+    T -. "REST + JWT del usuario<br/>timeout 2 s, degradación controlada" .-> A
+  end
+  X[/"Hojas CSV / XLSX<br/>Ventas · Logística · Administración"/] -. "POST /importaciones (202)" .-> G
+  C[["Contratos OpenAPI 3.1<br/>apis/contracts"]] -.-> G

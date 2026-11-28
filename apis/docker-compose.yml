@@ -1,0 +1,684 @@
+# Entorno completo de demostración (datos ficticios) — Windows, macOS o Linux con Docker Desktop.
+#
+#   cd apis
+#   npm run preparar               → (una sola vez) CA del laboratorio, certificados y secretos en apis/secretos/
+#   docker compose up --build      → https://localhost:4443        consumidor web (inicia sesión con Keycloak)
+#                                    https://localhost:3443/docs   contratos OpenAPI / Swagger UI
+#                                    https://localhost:8443        Keycloak público (solo inicio de sesión)
+#                                    https://localhost:8444/admin  consola de Keycloak (solo desde este equipo)
+#   docker compose --profile monitoreo up -d
+#                                  → https://localhost:5601        Wazuh (SIEM: alertas de seguridad)
+#   docker compose down -v         → detiene todo y borra las bases (la próxima vez se vuelven a cargar
+#                                    los datos de prueba de bases-de-datos/*.sql y el realm de keycloak/)
+#
+# Seguridad (capítulo 7 del plan): todo el tráfico va cifrado con TLS 1.3/1.2 (AEAD + ECDHE) con certificados
+# de la CA del laboratorio — navegador ↔ consumidor web / gateway / Keycloak y, dentro de la red de Docker,
+# gateway ↔ servicios, servicios ↔ Keycloak y servicios ↔ PostgreSQL (verify-full). Solo se publican puertos
+# HTTPS (Tabla 43, prueba con Nmap: npm run nmap); los de administración y de las bases, únicamente en
+# 127.0.0.1. Ningún secreto está en este archivo ni en variables de entorno: se montan como secretos de
+# Docker (/run/secrets/...) y cada servicio recibe únicamente los suyos.
+#
+# Registro y monitoreo (apartado 7.6.4): gateway, servicio de tickets, Keycloak, su proxy público y la base
+# de tickets escriben sus eventos de seguridad en volúmenes "registros-*" que el manager de Wazuh lee en
+# modo de solo lectura (perfil "monitoreo").
+
+name: danyris
+
+x-oidc: &oidc
+  # Emisor que figura en los tokens (URL pública de Keycloak) y claves públicas leídas por la red interna
+  OIDC_ISSUER: https://localhost:8443/realms/danyris
+  OIDC_JWKS_URI: https://keycloak:8443/realms/danyris/protocol/openid-connect/certs
+  OIDC_AUDIENCE: danyris-api
+  # Los procesos de Node confían en la CA del laboratorio
+  NODE_EXTRA_CA_CERTS: /run/secrets/ca.crt
+
+# PostgreSQL con TLS: copia la clave del certificado con los permisos que exige PostgreSQL (0600) y arranca
+# con ssl=on, TLS ≥ 1.2 y solo suites AEAD con ECDHE. pg_hba (00-solo-tls.sh) rechaza conexiones sin TLS.
+x-postgres-tls: &postgres-tls
+  entrypoint:
+    - /bin/sh
+    - -c
+    - >-
+      install -d -o postgres -g postgres -m 700 /var/lib/postgresql/tls &&
+      install -o postgres -g postgres -m 600 /run/secrets/tls.key /var/lib/postgresql/tls/server.key &&
+      install -o postgres -g postgres -m 644 /run/secrets/tls.crt /var/lib/postgresql/tls/server.crt &&
+      mkdir -p /registros && chown postgres:postgres /registros && chmod 750 /registros &&
+      exec docker-entrypoint.sh postgres
+      -c ssl=on
+      -c ssl_cert_file=/var/lib/postgresql/tls/server.crt
+      -c ssl_key_file=/var/lib/postgresql/tls/server.key
+      -c ssl_min_protocol_version=TLSv1.2
+      -c ssl_ciphers=ECDHE+AESGCM:ECDHE+CHACHA20
+      -c password_encryption=scram-sha-256
+      $${PG_REGISTRO:-}
+
+secrets:
+  ca.crt: { file: ./secretos/pki/ca.crt }
+  # Certificados TLS (ECDSA P-256) y de firma (ECDSA P-384)
+  tls-keycloak.crt: { file: ./secretos/pki/keycloak.crt }
+  tls-keycloak.key: { file: ./secretos/pki/keycloak.key }
+  tls-gateway.crt: { file: ./secretos/pki/gateway.crt }
+  tls-gateway.key: { file: ./secretos/pki/gateway.key }
+  tls-frontend.crt: { file: ./secretos/pki/frontend.crt }
+  tls-frontend.key: { file: ./secretos/pki/frontend.key }
+  tls-tickets.crt: { file: ./secretos/pki/tickets-service.crt }
+  tls-tickets.key: { file: ./secretos/pki/tickets-service.key }
+  tls-activos.crt: { file: ./secretos/pki/clientes-activos-service.crt }
+  tls-activos.key: { file: ./secretos/pki/clientes-activos-service.key }
+  tls-semantica.crt: { file: ./secretos/pki/semantic-service.crt }
+  tls-semantica.key: { file: ./secretos/pki/semantic-service.key }
+  tls-db-tickets.crt: { file: ./secretos/pki/db-tickets.crt }
+  tls-db-tickets.key: { file: ./secretos/pki/db-tickets.key }
+  tls-db-activos.crt: { file: ./secretos/pki/db-activos.crt }
+  tls-db-activos.key: { file: ./secretos/pki/db-activos.key }
+  tls-db-keycloak.crt: { file: ./secretos/pki/db-keycloak.crt }
+  tls-db-keycloak.key: { file: ./secretos/pki/db-keycloak.key }
+  firma-constancias.crt: { file: ./secretos/pki/firma-constancias.crt }
+  firma-constancias.key: { file: ./secretos/pki/firma-constancias.key }
+  firma-respaldos.crt: { file: ./secretos/pki/firma-respaldos.crt }
+  firma-respaldos.key: { file: ./secretos/pki/firma-respaldos.key }
+  # Contraseñas y secretos aleatorios
+  postgres-tickets: { file: ./secretos/claves/postgres-tickets.txt }
+  postgres-activos: { file: ./secretos/claves/postgres-activos.txt }
+  postgres-keycloak: { file: ./secretos/claves/postgres-keycloak.txt }
+  tickets-app-db: { file: ./secretos/claves/tickets-app-db.txt }
+  respaldo-db: { file: ./secretos/claves/respaldo-db.txt }
+  keycloak-admin: { file: ./secretos/claves/keycloak-admin.txt }
+  web-client-secret: { file: ./secretos/claves/web-client-secret.txt }
+  tickets-admin-secret: { file: ./secretos/claves/tickets-admin-secret.txt }
+  session-secret: { file: ./secretos/claves/session-secret.txt }
+  respaldo-clave-dba: { file: ./secretos/claves/respaldo-clave-dba.txt }
+  respaldo-clave-rsi: { file: ./secretos/claves/respaldo-clave-rsi.txt }
+
+services:
+  # ── Datos: una base por servicio (ningún servicio accede a la base de otro) ──
+  db-tickets:
+    image: postgres:16-alpine
+    <<: *postgres-tls
+    environment:
+      POSTGRES_DB: tickets_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-tickets
+      # Cuenta de la aplicación (sin privilegios, para Row Level Security) y cuenta de respaldos (solo lectura)
+      TICKETS_DB_PASSWORD_FILE: /run/secrets/tickets-app-db
+      RESPALDO_DB_PASSWORD_FILE: /run/secrets/respaldo-db
+      # Registro en JSON (errores, intentos sobre el historial de auditoría y sentencias DDL) para Wazuh
+      PG_REGISTRO: >-
+        -c logging_collector=on -c log_destination=jsonlog -c log_directory=/registros
+        -c log_filename=postgresql.log -c log_rotation_age=0 -c log_rotation_size=50MB
+        -c log_file_mode=0640 -c log_statement=ddl
+    secrets:
+      - postgres-tickets
+      - tickets-app-db
+      - respaldo-db
+      - { source: tls-db-tickets.crt, target: tls.crt }
+      - { source: tls-db-tickets.key, target: tls.key }
+    volumes:
+      - datos-tickets:/var/lib/postgresql/data
+      - registros-db-tickets:/registros
+      # Primera vez (volumen vacío): cuentas, solo TLS y datos ficticios
+      - ./bases-de-datos/00-cuenta-aplicacion.sh:/docker-entrypoint-initdb.d/00-cuenta-aplicacion.sh:ro
+      - ./bases-de-datos/00-cuenta-respaldo.sh:/docker-entrypoint-initdb.d/00-cuenta-respaldo.sh:ro
+      - ./bases-de-datos/00-solo-tls.sh:/docker-entrypoint-initdb.d/00-solo-tls.sh:ro
+      - ./bases-de-datos/tickets_db.sql:/docker-entrypoint-initdb.d/01-tickets_db.sql:ro
+    ports:
+      - "127.0.0.1:${DB_TICKETS_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d tickets_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  db-activos:
+    image: postgres:16-alpine
+    <<: *postgres-tls
+    environment:
+      POSTGRES_DB: activos_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-activos
+      RESPALDO_DB_PASSWORD_FILE: /run/secrets/respaldo-db
+    secrets:
+      - postgres-activos
+      - respaldo-db
+      - { source: tls-db-activos.crt, target: tls.crt }
+      - { source: tls-db-activos.key, target: tls.key }
+    volumes:
+      - datos-activos:/var/lib/postgresql/data
+      - ./bases-de-datos/00-cuenta-respaldo.sh:/docker-entrypoint-initdb.d/00-cuenta-respaldo.sh:ro
+      - ./bases-de-datos/00-solo-tls.sh:/docker-entrypoint-initdb.d/00-solo-tls.sh:ro
+      - ./bases-de-datos/activos_db.sql:/docker-entrypoint-initdb.d/01-activos_db.sql:ro
+    ports:
+      - "127.0.0.1:${DB_ACTIVOS_PORT:-5434}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d activos_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # ── Identidad: Keycloak con su propia base ──
+  db-keycloak:
+    image: postgres:16-alpine
+    <<: *postgres-tls
+    environment:
+      POSTGRES_DB: keycloak_db
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-keycloak
+      RESPALDO_DB_PASSWORD_FILE: /run/secrets/respaldo-db
+    secrets:
+      - postgres-keycloak
+      - respaldo-db
+      - { source: tls-db-keycloak.crt, target: tls.crt }
+      - { source: tls-db-keycloak.key, target: tls.key }
+    volumes:
+      - datos-keycloak:/var/lib/postgresql/data
+      - ./bases-de-datos/00-cuenta-respaldo.sh:/docker-entrypoint-initdb.d/00-cuenta-respaldo.sh:ro
+      - ./bases-de-datos/00-solo-tls.sh:/docker-entrypoint-initdb.d/00-solo-tls.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U keycloak -d keycloak_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  keycloak:
+    # quay.io/keycloak/keycloak:26.8.2 + carpeta del registro de eventos (keycloak/Dockerfile)
+    build:
+      context: ./keycloak
+    # Modo producción (start): solo HTTPS en 8443 con TLS 1.3/1.2 AEAD; la base se usa con verify-full.
+    # Keycloak no lee variables *_FILE: los secretos se cargan desde /run/secrets al iniciar.
+    # El realm "danyris" (roles, clientes, políticas, claves RSA 3072, cuentas demo con TOTP) se importa la primera vez.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - >-
+        export KC_DB_PASSWORD="$$(cat /run/secrets/postgres-keycloak)"
+        KC_BOOTSTRAP_ADMIN_PASSWORD="$$(cat /run/secrets/keycloak-admin)"
+        DANYRIS_WEB_CLIENT_SECRET="$$(cat /run/secrets/web-client-secret)"
+        DANYRIS_TICKETS_ADMIN_SECRET="$$(cat /run/secrets/tickets-admin-secret)" &&
+        exec /opt/keycloak/bin/kc.sh start --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://db-keycloak:5432/keycloak_db?sslmode=verify-full&sslrootcert=/run/secrets/ca.crt
+      KC_DB_USERNAME: keycloak
+      KC_HOSTNAME: https://localhost:8443
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      # Consola de administración solo en https://localhost:8444 (publicado en 127.0.0.1). El 8443 público
+      # lo atiende keycloak-publico, que bloquea /admin y /realms/master y envía la IP real (X-Forwarded-For).
+      KC_HOSTNAME_ADMIN: https://localhost:8444
+      KC_PROXY_HEADERS: xforwarded
+      # Eventos de inicio de sesión y de administración en un archivo de texto que lee Wazuh
+      KC_LOG: console,file
+      KC_LOG_FILE: /registros/keycloak.log
+      KC_LOG_FILE_FORMAT: "%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [%c] %s%n"
+      KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL: info
+      KC_HTTP_ENABLED: "false"
+      KC_HTTPS_PORT: "8443"
+      KC_HTTPS_CERTIFICATE_FILE: /run/secrets/tls.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /run/secrets/tls.key
+      KC_HTTPS_PROTOCOLS: TLSv1.3,TLSv1.2
+      KC_HTTPS_CIPHER_SUITES: TLS_AES_256_GCM_SHA384,TLS_CHACHA20_POLY1305_SHA256,TLS_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+      KC_HEALTH_ENABLED: "true"
+      # Salud por HTTP solo en el puerto de administración 9000, que no se publica fuera de Docker
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      # navegador-danyris (WebAuthn para cuentas privilegiadas) o navegador-danyris-solo-totp
+      DANYRIS_FLUJO_NAVEGADOR: ${DANYRIS_FLUJO_NAVEGADOR:-navegador-danyris}
+    secrets:
+      - ca.crt
+      - postgres-keycloak
+      - keycloak-admin
+      - web-client-secret
+      - tickets-admin-secret
+      - { source: tls-keycloak.crt, target: tls.crt }
+      - { source: tls-keycloak.key, target: tls.key }
+    volumes:
+      - ./keycloak/realm-danyris.json:/opt/keycloak/data/import/realm-danyris.json:ro
+      - ./keycloak/danyris-prohibidas.txt:/opt/keycloak/data/password-blacklists/danyris-prohibidas.txt:ro
+      - registros-keycloak:/registros
+    ports:
+      # Solo desde este equipo: consola y API de administración
+      - "127.0.0.1:8444:8443"
+    depends_on:
+      db-keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 40
+      start_period: 60s
+    restart: unless-stopped
+
+  # Punto de entrada público de Keycloak (navegadores): reenvía el inicio de sesión OIDC y bloquea la
+  # administración (403 + evento para Wazuh). Mismo certificado y mismas suites TLS que Keycloak.
+  keycloak-publico:
+    build:
+      context: ./keycloak-proxy
+    environment:
+      PORT: "8443"
+      KEYCLOAK_INTERNO: https://keycloak:8443
+      # La consola (realm master) solo atiende en 127.0.0.1:8444: el proxy redirige allí su inicio de sesión
+      KEYCLOAK_ADMIN_URL: https://localhost:8444
+      TLS_CERT_FILE: /run/secrets/tls.crt
+      TLS_KEY_FILE: /run/secrets/tls.key
+      NODE_EXTRA_CA_CERTS: /run/secrets/ca.crt
+      LOG_ARCHIVO: /registros/accesos.log
+    secrets:
+      - ca.crt
+      - { source: tls-keycloak.crt, target: tls.crt }
+      - { source: tls-keycloak.key, target: tls.key }
+    volumes:
+      - registros-keycloak-proxy:/registros
+    ports:
+      - "8443:8443"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Antivirus de los adjuntos (control 8.7): clamd 1.4 (LTS) con firmas precargadas que freshclam actualiza.
+  # Solo comparte la red "red-antivirus" con el servicio de tickets: clamd no admite TLS, así que el archivo
+  # viaja en claro únicamente por ese puente aislado entre los dos contenedores. Necesita ~1,5-2,5 GB de RAM.
+  clamav:
+    image: clamav/clamav:1.4
+    volumes:
+      - firmas-antivirus:/var/lib/clamav
+    networks:
+      - red-antivirus
+    restart: unless-stopped
+
+  # ── Servicios de dominio (solo en la red interna, por HTTPS) ──
+  tickets-service:
+    build:
+      context: .
+      dockerfile: tickets-service/Dockerfile
+    environment:
+      <<: *oidc
+      PORT: "3001"
+      TLS_CERT_FILE: /run/secrets/tls.crt
+      TLS_KEY_FILE: /run/secrets/tls.key
+      DB_HOST: db-tickets
+      DB_PORT: "5432"
+      DB_USERNAME: danyris_tickets
+      DB_PASSWORD_FILE: /run/secrets/tickets-app-db
+      DB_NAME: tickets_db
+      DB_SSL: "true"
+      DB_SSL_CA_FILE: /run/secrets/ca.crt
+      DB_SYNC: "true"
+      DB_CREATE_IF_MISSING: "false"
+      KEYCLOAK_URL: https://keycloak:8443
+      KEYCLOAK_ADMIN_CLIENT_ID: danyris-tickets-admin
+      KEYCLOAK_ADMIN_CLIENT_SECRET_FILE: /run/secrets/tickets-admin-secret
+      ACTIVOS_URL: https://clientes-activos-service:3002/api/v1
+      ACTIVOS_TIMEOUT_MS: "2000"
+      FIRMA_CLAVE_FILE: /run/secrets/firma.key
+      FIRMA_CERTIFICADO_FILE: /run/secrets/firma.crt
+      UPLOADS_DIR: ./uploads
+      # Análisis antimalware obligatorio: si clamd no responde, la carga se rechaza (503)
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: "3310"
+      ANTIVIRUS_OBLIGATORIO: "true"
+      LOG_SEGURIDAD_ARCHIVO: /registros/seguridad.log
+      MAIL_ENABLED: "false"
+      SEED_DEMO: "true"
+      CORS_ORIGINS: https://localhost:4443
+    secrets:
+      - ca.crt
+      - tickets-app-db
+      - tickets-admin-secret
+      - { source: tls-tickets.crt, target: tls.crt }
+      - { source: tls-tickets.key, target: tls.key }
+      - { source: firma-constancias.crt, target: firma.crt }
+      - { source: firma-constancias.key, target: firma.key }
+    volumes:
+      - adjuntos:/app/tickets-service/uploads
+      - registros-tickets:/registros
+    networks:
+      - default
+      - red-antivirus
+    depends_on:
+      db-tickets:
+        condition: service_healthy
+      clamav:
+        condition: service_started
+      keycloak:
+        condition: service_healthy
+    restart: unless-stopped
+
+  clientes-activos-service:
+    build:
+      context: .
+      dockerfile: clientes-activos-service/Dockerfile
+    environment:
+      <<: *oidc
+      PORT: "3002"
+      TLS_CERT_FILE: /run/secrets/tls.crt
+      TLS_KEY_FILE: /run/secrets/tls.key
+      DB_HOST: db-activos
+      DB_PORT: "5432"
+      DB_USERNAME: postgres
+      DB_PASSWORD_FILE: /run/secrets/postgres-activos
+      DB_NAME: activos_db
+      DB_SSL: "true"
+      DB_SSL_CA_FILE: /run/secrets/ca.crt
+      DB_SYNC: "true"
+      DB_CREATE_IF_MISSING: "false"
+      SEED_DEMO: "true"
+      CORS_ORIGINS: https://localhost:4443
+    secrets:
+      - ca.crt
+      - postgres-activos
+      - { source: tls-activos.crt, target: tls.crt }
+      - { source: tls-activos.key, target: tls.key }
+    depends_on:
+      db-activos:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Grafo de conocimiento (Unidad 3): almacén RDF Apache Jena Fuseki 6.2.0 + servicio semántico ──
+  # Fuseki solo está en la red interna "red-semantica" (sin salida ni puertos publicados): únicamente el
+  # servicio semántico puede consultarlo o actualizarlo. Su contenido se reconstruye con una sincronización.
+  fuseki:
+    build:
+      context: ./fuseki
+    volumes:
+      - grafo-rdf:/fuseki
+    networks:
+      - red-semantica
+    restart: unless-stopped
+
+  semantic-service:
+    build:
+      context: .
+      dockerfile: semantic-service/Dockerfile
+    environment:
+      <<: *oidc
+      PORT: "3003"
+      TLS_CERT_FILE: /run/secrets/tls.crt
+      TLS_KEY_FILE: /run/secrets/tls.key
+      SPARQL_URL: http://fuseki:3030/danyris
+      TICKETS_URL: https://tickets-service:3001/api/v1
+      ACTIVOS_URL: https://clientes-activos-service:3002/api/v1
+      CORS_ORIGINS: https://localhost:4443
+    secrets:
+      - ca.crt
+      - { source: tls-semantica.crt, target: tls.crt }
+      - { source: tls-semantica.key, target: tls.key }
+    networks:
+      - default
+      - red-semantica
+    depends_on:
+      fuseki:
+        condition: service_healthy
+      tickets-service:
+        condition: service_healthy
+      clientes-activos-service:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Punto único de entrada de la API: HTTPS en 3443 ──
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    environment:
+      <<: *oidc
+      PORT: "3443"
+      HTTP_REDIRECT_PORT: "3000"
+      TLS_CERT_FILE: /run/secrets/tls.crt
+      TLS_KEY_FILE: /run/secrets/tls.key
+      OIDC_SWAGGER_CLIENT_ID: danyris-swagger
+      TICKETS_SERVICE_URL: https://tickets-service:3001
+      ACTIVOS_SERVICE_URL: https://clientes-activos-service:3002
+      # Opcional: si el grafo de conocimiento no está, el resto del sistema sigue funcionando
+      SEMANTICA_SERVICE_URL: https://semantic-service:3003
+      RATE_LIMIT_PER_MINUTE: "100"
+      LOG_ARCHIVO: /registros/accesos.log
+      PROXY_TIMEOUT_MS: "15000"
+      CORS_ORIGINS: https://localhost:4443
+    secrets:
+      - ca.crt
+      - { source: tls-gateway.crt, target: tls.crt }
+      - { source: tls-gateway.key, target: tls.key }
+    volumes:
+      - registros-gateway:/registros
+    ports:
+      # Solo HTTPS (el redireccionador HTTP 3000 queda dentro de Docker: Tabla 43)
+      - "3443:3443"
+    depends_on:
+      tickets-service:
+        condition: service_healthy
+      clientes-activos-service:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Consumidor web (servidor Next.js, patrón BFF): HTTPS en 4443 ──
+  frontend:
+    build:
+      context: ../tickets-front-main
+    environment:
+      APP_URL: https://localhost:4443
+      API_URL: https://gateway:3443/api/v1
+      OIDC_ISSUER: https://localhost:8443/realms/danyris
+      OIDC_INTERNAL_ISSUER: https://keycloak:8443/realms/danyris
+      OIDC_CLIENT_ID: danyris-web
+      OIDC_CLIENT_SECRET_FILE: /run/secrets/web-client-secret
+      SESSION_SECRET_FILE: /run/secrets/session-secret
+      TLS_CERT_FILE: /run/secrets/tls.crt
+      TLS_KEY_FILE: /run/secrets/tls.key
+      NODE_EXTRA_CA_CERTS: /run/secrets/ca.crt
+    secrets:
+      - ca.crt
+      - web-client-secret
+      - session-secret
+      - { source: tls-frontend.crt, target: tls.crt }
+      - { source: tls-frontend.key, target: tls.key }
+    ports:
+      - "4443:4443"
+    depends_on:
+      gateway:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Respaldos automáticos cifrados (AES-256-GCM), firmados (ECDSA P-384) y con retención ──
+  # Cada RESPALDO_INTERVALO_MINUTOS: pg_dump de las tres bases (incluida la de Keycloak) + adjuntos.
+  # Copia principal en el volumen "respaldos" y segunda copia en "respaldos-copia" (regla 3-2-1).
+  respaldos:
+    build:
+      context: ./respaldos
+    environment:
+      RESPALDO_BASES: tickets=db-tickets:5432/tickets_db,activos=db-activos:5432/activos_db,keycloak=db-keycloak:5432/keycloak_db
+      RESPALDO_DB_USUARIO: danyris_respaldo
+      RESPALDO_DB_PASSWORD_FILE: /run/secrets/respaldo-db
+      RESPALDO_CLAVE_DBA_FILE: /run/secrets/respaldo-clave-dba
+      RESPALDO_CLAVE_RSI_FILE: /run/secrets/respaldo-clave-rsi
+      RESPALDO_FIRMA_CLAVE_FILE: /run/secrets/firma.key
+      RESPALDO_FIRMA_CERT_FILE: /run/secrets/firma.crt
+      RESPALDO_CA_FILE: /run/secrets/ca.crt
+      RESPALDO_DESTINO: /respaldos
+      RESPALDO_COPIA_DIR: /copia
+      RESPALDO_ADJUNTOS_DIR: /datos/adjuntos
+      RESPALDO_INTERVALO_MINUTOS: ${RESPALDO_INTERVALO_MINUTOS:-60}
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/secrets/ca.crt
+    secrets:
+      - ca.crt
+      - respaldo-db
+      - respaldo-clave-dba
+      - respaldo-clave-rsi
+      - { source: firma-respaldos.crt, target: firma.crt }
+      - { source: firma-respaldos.key, target: firma.key }
+    volumes:
+      - respaldos:/respaldos
+      - respaldos-copia:/copia
+      - adjuntos:/datos/adjuntos:ro
+    depends_on:
+      tickets-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Prueba de restauración (Tabla 51), a demanda y con la cuenta del DBA:
+  #   docker compose --profile restauracion run --rm restauracion
+  restauracion:
+    profiles: [restauracion]
+    build:
+      context: ./respaldos
+    command: ["node", "restaurar.js", "probar", "--ultimo"]
+    environment:
+      RESPALDO_BASES: tickets=db-tickets:5432/tickets_db,activos=db-activos:5432/activos_db,keycloak=db-keycloak:5432/keycloak_db
+      RESTAURACION_CREDENCIALES: tickets=postgres:/run/secrets/postgres-tickets,activos=postgres:/run/secrets/postgres-activos,keycloak=keycloak:/run/secrets/postgres-keycloak
+      RESPALDO_CLAVE_DBA_FILE: /run/secrets/respaldo-clave-dba
+      RESPALDO_CLAVE_RSI_FILE: /run/secrets/respaldo-clave-rsi
+      RESPALDO_CA_FILE: /run/secrets/ca.crt
+      RESPALDO_DESTINO: /respaldos
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/secrets/ca.crt
+    secrets:
+      - ca.crt
+      - postgres-tickets
+      - postgres-activos
+      - postgres-keycloak
+      - respaldo-clave-dba
+      - respaldo-clave-rsi
+    volumes:
+      - respaldos:/respaldos
+    depends_on:
+      db-tickets:
+        condition: service_healthy
+      db-activos:
+        condition: service_healthy
+      db-keycloak:
+        condition: service_healthy
+
+  # ── Monitoreo (apartado 7.6.4): Wazuh 4.14.10 — manager, indexador y dashboard ──────────────────────
+  # Opcional por su consumo (~4 GB de RAM): docker compose --profile monitoreo up -d
+  # Certificados y credenciales: npm run preparar (secretos/wazuh/). Reglas: monitoreo/wazuh/danyris_rules.xml.
+  wazuh.manager:
+    profiles: [monitoreo]
+    image: wazuh/wazuh-manager:4.14.10
+    hostname: wazuh.manager
+    env_file: ./secretos/wazuh/wazuh.env
+    environment:
+      INDEXER_URL: https://wazuh.indexer:9200
+      FILEBEAT_SSL_VERIFICATION_MODE: full
+      SSL_CERTIFICATE_AUTHORITIES: /etc/ssl/root-ca.pem
+      SSL_CERTIFICATE: /etc/ssl/filebeat.pem
+      SSL_KEY: /etc/ssl/filebeat.key
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 655360, hard: 655360 }
+    volumes:
+      - wazuh-api-configuracion:/var/ossec/api/configuration
+      - wazuh-etc:/var/ossec/etc
+      - wazuh-logs:/var/ossec/logs
+      - wazuh-queue:/var/ossec/queue
+      - wazuh-var-multigroups:/var/ossec/var/multigroups
+      - wazuh-integrations:/var/ossec/integrations
+      - wazuh-active-response:/var/ossec/active-response/bin
+      - wazuh-agentless:/var/ossec/agentless
+      - wazuh-wodles:/var/ossec/wodles
+      - filebeat-etc:/etc/filebeat
+      - filebeat-var:/var/lib/filebeat
+      - ./secretos/wazuh/root-ca.pem:/etc/ssl/root-ca.pem:ro
+      - ./secretos/wazuh/wazuh.manager.pem:/etc/ssl/filebeat.pem:ro
+      - ./secretos/wazuh/wazuh.manager.key:/etc/ssl/filebeat.key:ro
+      - ./monitoreo/wazuh/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      - ./monitoreo/wazuh/danyris_rules.xml:/wazuh-config-mount/etc/rules/danyris_rules.xml:ro
+      - ./monitoreo/wazuh/danyris_decoders.xml:/wazuh-config-mount/etc/decoders/danyris_decoders.xml:ro
+      # Registros de DANYRIS, solo lectura
+      - registros-gateway:/var/log/danyris/gateway:ro
+      - registros-tickets:/var/log/danyris/tickets:ro
+      - registros-keycloak:/var/log/danyris/keycloak:ro
+      - registros-keycloak-proxy:/var/log/danyris/keycloak-proxy:ro
+      - registros-db-tickets:/var/log/danyris/postgres-tickets:ro
+    depends_on:
+      - wazuh.indexer
+    restart: unless-stopped
+
+  wazuh.indexer:
+    profiles: [monitoreo]
+    image: wazuh/wazuh-indexer:4.14.10
+    hostname: wazuh.indexer
+    environment:
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    volumes:
+      - wazuh-indexador:/var/lib/wazuh-indexer
+      - ./secretos/wazuh/root-ca.pem:/usr/share/wazuh-indexer/config/certs/root-ca.pem:ro
+      - ./secretos/wazuh/wazuh.indexer.key:/usr/share/wazuh-indexer/config/certs/wazuh.indexer.key:ro
+      - ./secretos/wazuh/wazuh.indexer.pem:/usr/share/wazuh-indexer/config/certs/wazuh.indexer.pem:ro
+      - ./secretos/wazuh/admin.pem:/usr/share/wazuh-indexer/config/certs/admin.pem:ro
+      - ./secretos/wazuh/admin.key:/usr/share/wazuh-indexer/config/certs/admin-key.pem:ro
+      - ./monitoreo/wazuh/wazuh.indexer.yml:/usr/share/wazuh-indexer/config/opensearch.yml:ro
+      - ./secretos/wazuh/internal_users.yml:/usr/share/wazuh-indexer/config/opensearch-security/internal_users.yml:ro
+    ports:
+      # Consulta de alertas desde este equipo (npm run wazuh:alertas)
+      - "127.0.0.1:9200:9200"
+    restart: unless-stopped
+
+  wazuh.dashboard:
+    profiles: [monitoreo]
+    image: wazuh/wazuh-dashboard:4.14.10
+    hostname: wazuh.dashboard
+    env_file: ./secretos/wazuh/wazuh.env
+    environment:
+      WAZUH_API_URL: https://wazuh.manager
+    volumes:
+      - ./secretos/wazuh/wazuh.dashboard.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard.pem:ro
+      - ./secretos/wazuh/wazuh.dashboard.key:/usr/share/wazuh-dashboard/certs/wazuh-dashboard-key.pem:ro
+      - ./secretos/wazuh/root-ca.pem:/usr/share/wazuh-dashboard/certs/root-ca.pem:ro
+      - ./monitoreo/wazuh/opensearch_dashboards.yml:/usr/share/wazuh-dashboard/config/opensearch_dashboards.yml:ro
+      - ./secretos/wazuh/wazuh.yml:/usr/share/wazuh-dashboard/data/wazuh/config/wazuh.yml
+      - wazuh-dashboard-config:/usr/share/wazuh-dashboard/data/wazuh/config
+      - wazuh-dashboard-custom:/usr/share/wazuh-dashboard/plugins/wazuh/public/assets/custom
+    ports:
+      # Consola del SIEM solo desde este equipo
+      - "127.0.0.1:5601:5601"
+    depends_on:
+      - wazuh.indexer
+      - wazuh.manager
+    restart: unless-stopped
+
+networks:
+  default: {}
+  # Red sin salida para el almacén RDF (solo la usa el servicio semántico)
+  red-semantica:
+    internal: true
+  # Puente aislado servicio de tickets ↔ clamd (con salida a Internet para que freshclam actualice firmas)
+  red-antivirus: {}
+
+volumes:
+  grafo-rdf:
+  datos-tickets:
+  datos-activos:
+  datos-keycloak:
+  adjuntos:
+  respaldos:
+  respaldos-copia:
+  firmas-antivirus:
+  # Registros de seguridad (los escribe cada servicio; Wazuh los lee en modo de solo lectura)
+  registros-gateway:
+  registros-tickets:
+  registros-keycloak:
+  registros-keycloak-proxy:
+  registros-db-tickets:
+  # Wazuh
+  wazuh-api-configuracion:
+  wazuh-etc:
+  wazuh-logs:
+  wazuh-queue:
+  wazuh-var-multigroups:
+  wazuh-integrations:
+  wazuh-active-response:
+  wazuh-agentless:
+  wazuh-wodles:
+  filebeat-etc:
+  filebeat-var:
+  wazuh-indexador:
+  wazuh-dashboard-config:
+  wazuh-dashboard-custom:

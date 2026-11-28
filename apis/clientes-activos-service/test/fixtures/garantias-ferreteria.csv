@@ -1,0 +1,5 @@
+activoSerie,servicioCodigo,origen,fechaInicio,fechaFin,cobertura
+HP-415-ZZ01,,VENTA,2026-09-15,2027-09-15,Garantía Danyris 12 meses
+LEN-IP3-ZZ02,,PROVEEDOR,2026-09-20,2028-09-20,Garantía de fábrica 24 meses
+,SRV-2026-004,CONTRATO,2026-10-01,2026-09-01,Fechas invertidas (error)
+NO-EXISTE-99,,VENTA,2026-01-01,2027-01-01,Equipo inexistente (error)

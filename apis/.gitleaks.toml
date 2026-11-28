@@ -1,0 +1,26 @@
+# Detección de secretos en el repositorio (apartado 7.11.4). Uso:
+#   docker run --rm -v "${PWD}:/repo" zricethezav/gitleaks:v8.28.0 detect --source /repo --config /repo/apis/.gitleaks.toml
+# o, sin Docker, el escáner incluido: npm run secretos:escanear
+title = "DANYRIS — detección de secretos"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "danyris-clave-privada-pem"
+description = "Clave privada PEM (TLS, firma o CA)"
+regex = '''-----BEGIN (?:EC |RSA |ENCRYPTED )?PRIVATE KEY-----'''
+
+[[rules]]
+id = "danyris-secreto-cliente-keycloak"
+description = "Secreto de cliente de Keycloak escrito en claro"
+regex = '''(?i)(client[_-]?secret|clienteSecreto|KEYCLOAK_ADMIN_CLIENT_SECRET|OIDC_CLIENT_SECRET)\s*[:=]\s*['"]?[A-Za-z0-9_\-]{16,}'''
+
+[allowlist]
+description = "Material de PRUEBA sin valor (CA descartada) y archivos generados fuera del repositorio"
+paths = [
+  '''apis/tests/fixtures/pki-pruebas/.*''',
+  '''apis/secretos/.*''',
+  '''(^|/)node_modules/.*''',
+  '''package-lock\.json''',
+]

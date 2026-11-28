@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/uploads
+**/uploads-pruebas
+tests/postman/reporte-newman.html
+secretos
+respaldos-copia
+**/.next

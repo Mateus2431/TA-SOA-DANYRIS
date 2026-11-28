@@ -1,0 +1,3 @@
+Certificados SOLO para las pruebas automatizadas (e2e de constancias firmadas y pruebas de respaldos).
+No protegen nada: la clave privada es pública a propósito y la CA que los emitió fue descartada.
+Los certificados reales del entorno se generan con "npm run preparar" en apis/secretos/ (fuera del repositorio).

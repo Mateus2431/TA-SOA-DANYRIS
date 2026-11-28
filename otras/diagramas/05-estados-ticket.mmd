@@ -1,0 +1,15 @@
+---
+title: Ciclo de vida del ticket (RF-05) — transiciones válidas; las demás responden 409
+---
+stateDiagram-v2
+  direction LR
+  [*] --> no_iniciado : POST /tickets
+  no_iniciado --> asignado : PATCH /asignacion (admin)
+  asignado --> asignado : reasignación (admin)
+  asignado --> en_proceso : PATCH /estado (agente asignado o admin)
+  en_proceso --> resuelto : PATCH /estado (agente asignado o admin)
+  resuelto --> en_proceso : PUT /conformidad conforme=false (solicitante)<br/>o reapertura por PATCH /estado
+  resuelto --> completado : PUT /conformidad conforme=true (creador o solicitante)<br/>una sola operación
+  completado --> [*]
+  no_iniciado : no iniciado
+  en_proceso : en proceso

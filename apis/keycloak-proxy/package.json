@@ -1,0 +1,14 @@
+{
+  "name": "danyris-keycloak-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Punto de entrada público de Keycloak: reenvía el inicio de sesión y bloquea la administración",
+  "main": "proxy.js",
+  "scripts": {
+    "start": "node proxy.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

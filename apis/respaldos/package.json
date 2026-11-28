@@ -1,0 +1,20 @@
+{
+  "name": "danyris-respaldos",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Respaldos automáticos cifrados (AES-256-GCM), firmados (ECDSA P-384) y con prueba de restauración",
+  "main": "respaldar.js",
+  "scripts": {
+    "respaldar": "node respaldar.js --una-vez",
+    "programado": "node respaldar.js --programado",
+    "verificar": "node restaurar.js verificar --ultimo",
+    "probar": "node restaurar.js probar --ultimo",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}

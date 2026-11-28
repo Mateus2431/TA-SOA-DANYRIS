@@ -1,0 +1,28 @@
+---
+title: Secuencia — consulta de un ticket con información integrada
+---
+sequenceDiagram
+  autonumber
+  actor Agente as Agente / consumidor web
+  participant GW as API Gateway
+  participant TK as Servicio de Tickets
+  participant BT as tickets_db
+  participant AC as Servicio de Clientes y Activos
+  participant BA as activos_db
+  Agente->>GW: GET /api/v1/tickets/27 (Bearer JWT)
+  GW->>GW: X-Request-Id · valida JWT · límite de uso
+  GW->>TK: GET /api/v1/tickets/27 (+X-Request-Id)
+  TK->>TK: valida JWT · autorización por empresa
+  TK->>BT: SELECT ticket WHERE id=27 AND empresaId=?
+  BT-->>TK: ticket (activoSerie = HP-M404-7X2K91)
+  TK->>AC: GET /api/v1/activos/HP-M404-7X2K91/garantia (JWT del usuario, timeout 2 s)
+  AC->>AC: verifica que el RUC del JWT sea el dueño del equipo
+  AC->>BA: SELECT garantías del equipo
+  BA-->>AC: garantías
+  AC-->>TK: 200 {enGarantia, fechaFin, diasRestantes}
+  alt Servicio de Clientes y Activos no disponible
+    TK-->>GW: 200 {data: ticket, garantia: null} + meta.advertencias
+  else disponible
+    TK-->>GW: 200 {data: ticket + garantia, meta}
+  end
+  GW-->>Agente: 200 application/json (X-Request-Id)

@@ -1,0 +1,625 @@
+openapi: 3.1.0
+info:
+  title: Danyris · Servicio Semántico (RDF, ontología y SPARQL)
+  version: 1.0.0
+  summary: Grafo de conocimiento de tickets, activos, garantías, clientes y proveedores, con consultas SPARQL expuestas como recursos REST.
+  description: |
+    Contrato del **Servicio Semántico** (Unidad 3: Avances 7, 8 y 9).
+
+    **Modelo RDF y URI** (Avance 8). Cada recurso tiene una URI estable con el mismo árbol que la API REST:
+    `https://danyris.test/tickets/{id}`, `/activos/{serie}`, `/clientes/{ruc}`, `/proveedores/{ruc}`,
+    `/servicios/{codigo}`, `/garantias/{id}`, `/empresas/{id}` y `/usuarios/{id}`. El vocabulario es la
+    **ontología DANYRIS** (`https://danyris.test/ontologia#`), alineada con schema.org, FOAF, Dublin Core y SKOS.
+    Define las clases `Ticket`, `Incidencia`, `Requerimiento`, `Consulta`, `Activo`, `Garantia`, `Cliente`,
+    `Proveedor`, `Empresa`, `Usuario` y las **equivalencias** de términos de los clientes: *reclamo* ≡ incidencia,
+    *caso* ≡ ticket, y `SolicitudDeGarantia` (incidencia sobre un activo con garantía vigente, inferida).
+
+    **Grafo y consultas** (Avance 9). Un administrador sincroniza el grafo de su empresa: el servicio lee las API
+    de los servicios de Tickets y de Clientes y Activos **con el token del usuario** (cada servicio aplica sus
+    reglas de acceso), lo convierte en RDF y lo publica en Apache Jena Fuseki en un **grafo con nombre por
+    empresa** (`https://danyris.test/grafos/empresas/{id}`). Las consultas se ejecutan solo sobre ese grafo y
+    la ontología: una empresa nunca ve el grafo de otra.
+
+    **Formatos.** Las respuestas JSON usan la envoltura `data` + `meta`. La ontología y los recursos se pueden
+    pedir como **Turtle**, **JSON-LD** o **N-Triples** con la cabecera `Accept`.
+
+    **Resiliencia** (RNF-10). Las lecturas se reintentan con espera exponencial y un interruptor de circuito
+    evita insistir con un almacén caído (503 + `Retry-After`). El contexto de un ticket se **degrada** a las
+    API REST si el grafo no está disponible (`fuente: api`, `degradado: true`).
+servers:
+  - url: https://localhost:3443/api/v1
+    description: A través del API Gateway (HTTPS)
+  - url: https://semantic-service:3003/api/v1
+    description: Servicio semántico directo (HTTPS, solo red interna de Docker)
+tags:
+  - name: Ontología
+    description: Vocabulario del dominio (RDFS/OWL/SKOS).
+  - name: Sincronización
+    description: Construcción del grafo RDF de la empresa a partir de las API de los servicios.
+  - name: Consultas SPARQL
+    description: Consultas sobre el grafo de conocimiento expuestas como recursos REST.
+  - name: Linked Data
+    description: Descripción RDF de cualquier recurso por su URI.
+  - name: Monitoreo
+    description: Salud del servicio y del almacén RDF.
+security:
+  - bearerAuth: []
+  - keycloak: [openid]
+
+paths:
+  /semantica/ontologia:
+    get:
+      tags: [Ontología]
+      operationId: obtenerOntologia
+      summary: Ontología DANYRIS
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Ontología (Turtle por defecto; JSON-LD o N-Triples según `Accept`).
+          content:
+            text/turtle:
+              schema: { type: string }
+            application/ld+json:
+              schema: { $ref: '#/components/schemas/JsonLd' }
+            application/n-triples:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+
+  /semantica/sincronizaciones:
+    post:
+      tags: [Sincronización]
+      operationId: sincronizarGrafo
+      summary: Sincronizar el grafo RDF de mi empresa
+      description: |
+        Lee tickets, clientes, proveedores, activos, servicios y garantías desde las API (con el token del usuario),
+        genera el grafo RDF (materializando las inferencias de la ontología) y **reemplaza** el grafo de la empresa
+        en Fuseki con un PUT del Graph Store. Es idempotente: repetirla deja el mismo resultado. Solo `admin` y `super-admi`.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '201':
+          description: Grafo sincronizado.
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+            X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/Sincronizacion' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '422': { $ref: '#/components/responses/NoProcesable' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /semantica/sincronizaciones/ultima:
+    get:
+      tags: [Sincronización]
+      operationId: ultimaSincronizacion
+      summary: Última sincronización del grafo de mi empresa
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Metadatos de procedencia guardados en el propio grafo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [grafo, sincronizadoEn, triples]
+                    properties:
+                      grafo: { type: string, format: uri }
+                      sincronizadoEn: { type: string, format: date-time }
+                      sincronizadoPor: { type: [string, 'null'], format: uri }
+                      triples: { type: integer }
+                      antiguedadMinutos: { type: integer }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /semantica/tickets:
+    get:
+      tags: [Consultas SPARQL]
+      operationId: buscarTicketsPorConcepto
+      summary: Q1 · Tickets por concepto (con sinónimos y equivalencias)
+      description: |
+        Resuelve el término en clases de la ontología por `rdfs:label`, `skos:prefLabel` o `skos:altLabel`,
+        sigue `owl:equivalentClass` en ambos sentidos y `rdfs:subClassOf*`, y devuelve los tickets de esas clases.
+        Ej.: `concepto=reclamo` encuentra las incidencias (y las solicitudes de garantía); `concepto=caso`, todos los tickets.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - name: concepto
+          in: query
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 60, examples: [reclamo] }
+        - name: estado
+          in: query
+          schema: { type: string, maxLength: 60, examples: [en proceso] }
+      responses:
+        '200':
+          description: Clases resueltas y tickets encontrados.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [concepto, clases, tickets]
+                    properties:
+                      concepto: { type: string }
+                      clases:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            uri: { type: string, format: uri }
+                            etiqueta: { type: [string, 'null'] }
+                      tickets: { type: array, items: { $ref: '#/components/schemas/Fila' } }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /semantica/tickets/{ticketId}/contexto:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Consultas SPARQL]
+      operationId: contextoTicket
+      summary: Q7 · Contexto del ticket (enriquecimiento RF-15)
+      description: |
+        Activo, cliente, proveedor, garantía aplicable (y a quién reclamarla) y otros tickets abiertos del mismo equipo.
+        Si el grafo no está disponible responde igualmente con los datos básicos de las API (`degradado: true`).
+      responses:
+        '200':
+          description: Contexto del ticket.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/Contexto' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /semantica/tickets/{ticketId}/similares:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Consultas SPARQL]
+      operationId: ticketsSimilares
+      summary: Q5 · Tickets similares (mismo activo, modelo o categoría)
+      responses:
+        '200': { $ref: '#/components/responses/Filas' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /semantica/activos/{serie}/historial:
+    parameters:
+      - name: serie
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 60 }
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Consultas SPARQL]
+      operationId: historialActivo
+      summary: Q2 · Historial de un activo (ficha, garantías y tickets)
+      responses:
+        '200':
+          description: Historial del activo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [activo, garantias, tickets]
+                    properties:
+                      activo: { $ref: '#/components/schemas/Fila' }
+                      garantias: { type: array, items: { $ref: '#/components/schemas/Fila' } }
+                      tickets: { type: array, items: { $ref: '#/components/schemas/Fila' } }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /semantica/garantias/reclamables:
+    get:
+      tags: [Consultas SPARQL]
+      operationId: incidenciasReclamables
+      summary: Q3 · Incidencias reclamables al proveedor (garantía vigente en la fecha del ticket)
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200': { $ref: '#/components/responses/Filas' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /semantica/proveedores/incidencias:
+    get:
+      tags: [Consultas SPARQL]
+      operationId: incidenciasPorProveedor
+      summary: Q4 · Activos, incidencias y casos en garantía por proveedor
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200': { $ref: '#/components/responses/Filas' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /semantica/estadisticas:
+    get:
+      tags: [Consultas SPARQL]
+      operationId: estadisticasGrafo
+      summary: Q6 · Tamaño del grafo y recursos por clase
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Estadísticas.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [tripletas, porClase]
+                    properties:
+                      tripletas: { type: integer }
+                      porClase: { type: array, items: { $ref: '#/components/schemas/Fila' } }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /semantica/recursos:
+    get:
+      tags: [Linked Data]
+      operationId: describirRecurso
+      summary: Q8 · Descripción RDF de un recurso por su URI
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - name: uri
+          in: query
+          required: true
+          description: URI del recurso, dentro de `https://danyris.test/`.
+          schema: { type: string, format: uri, examples: ['https://danyris.test/activos/HP-M404-7X2K91'] }
+      responses:
+        '200':
+          description: Tripletas en las que participa el recurso.
+          content:
+            text/turtle:
+              schema: { type: string }
+            application/ld+json:
+              schema: { $ref: '#/components/schemas/JsonLd' }
+            application/n-triples:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /semantica/consultas:
+    post:
+      tags: [Consultas SPARQL]
+      operationId: consultaSparql
+      summary: Q9 · Consulta SPARQL de solo lectura (SELECT/ASK)
+      description: |
+        Para `admin`, `super-admi` y `ti`. Los prefijos `dny`, `dnyc`, `rdf`, `rdfs`, `owl`, `xsd`, `skos`, `schema`,
+        `foaf` y `dcterms` ya están declarados. El conjunto de datos lo fija el servicio (grafo de la empresa +
+        ontología): no se permiten `FROM`, `GRAPH`, `SERVICE` ni operaciones de actualización.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [consulta]
+              properties:
+                consulta:
+                  type: string
+                  maxLength: 4000
+                  examples: ['SELECT ?t ?titulo WHERE { ?t a dny:Reclamo ; dcterms:title ?titulo } LIMIT 10']
+      responses:
+        '200':
+          description: Resultado en formato SPARQL 1.1 Query Results JSON.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/ResultadosSparql' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '422': { $ref: '#/components/responses/NoProcesable' }
+        '429': { $ref: '#/components/responses/LimiteExcedido' }
+        '503': { $ref: '#/components/responses/GrafoNoDisponible' }
+
+  /health:
+    servers:
+      - url: https://semantic-service:3003
+        description: Servicio semántico directo (red interna de Docker)
+    get:
+      tags: [Monitoreo]
+      operationId: verificarSaludSemantica
+      summary: Salud del servicio, del almacén RDF y del interruptor de circuito
+      security: []
+      responses:
+        '200':
+          description: Almacén RDF disponible.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Salud' }
+        '503':
+          description: Almacén RDF no disponible (circuito abierto o Fuseki caído).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Salud' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Token de acceso emitido por **Keycloak** (realm `danyris`, OpenID Connect). Firmado con **RS256**;
+        la API valida firma (claves públicas del realm, JWKS), emisor, audiencia `danyris-api` y vencimiento
+        (5 minutos). Claims usados: `usuarioId`, `empresaId`, `empresaRuc` y `roles`.
+    keycloak:
+      type: oauth2
+      description: |
+        Inicio de sesión en Keycloak con el flujo de código de autorización + PKCE (S256). En Swagger UI use
+        **Authorize** con el cliente público `danyris-swagger`; se pedirá la contraseña y el código TOTP.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://localhost:8443/realms/danyris/protocol/openid-connect/auth
+          tokenUrl: https://localhost:8443/realms/danyris/protocol/openid-connect/token
+          scopes:
+            openid: Identidad OpenID Connect
+
+  headers:
+    X-Request-Id:
+      description: Identificador de correlación de la solicitud.
+      schema: { type: string, maxLength: 100 }
+    Location:
+      description: URI del recurso creado o del estado de la operación asíncrona.
+      schema: { type: string, format: uri-reference }
+
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema: { type: string, maxLength: 100 }
+    TicketId:
+      name: ticketId
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+
+  responses:
+    Filas:
+      description: Filas del resultado de la consulta SPARQL (variables → valores; números y booleanos tipados).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, meta]
+            properties:
+              data: { type: array, items: { $ref: '#/components/schemas/Fila' } }
+              meta: { $ref: '#/components/schemas/Meta' }
+    Validacion:
+      description: Datos de entrada inválidos o mal formados.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    NoAutenticado:
+      description: Token ausente, inválido, vencido o de otro emisor/audiencia.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    SinPermiso:
+      description: El rol del usuario no permite la operación.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    NoEncontrado:
+      description: El recurso no está en el grafo de la empresa (o aún no se sincronizó).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    NoProcesable:
+      description: La consulta SPARQL fue rechazada por el almacén o el usuario no tiene empresa.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    LimiteExcedido:
+      description: Se superó el límite de solicitudes por minuto (API Gateway).
+      headers:
+        Retry-After:
+          description: Segundos a esperar antes de reintentar.
+          schema: { type: integer }
+        RateLimit-Policy:
+          description: 'Política aplicada (borrador IETF draft-ietf-httpapi-ratelimit-headers-08). Ej.: `"por-usuario"; q=100; w=60`.'
+          schema: { type: string }
+        RateLimit:
+          description: 'Solicitudes restantes `r` y segundos hasta reiniciar `t`. Ej.: `"por-usuario"; r=0; t=42`.'
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+
+    GrafoNoDisponible:
+      description: |
+        El almacén RDF (Fuseki) no responde o el interruptor de circuito está abierto tras varias fallas
+        seguidas. Reintente después de `Retry-After` segundos.
+      headers:
+        Retry-After:
+          description: Segundos a esperar antes de reintentar.
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+
+  schemas:
+    Problema:
+      type: object
+      description: Detalle de error según RFC 9457.
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        requestId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [campo, mensaje]
+            properties:
+              campo: { type: string }
+              mensaje: { type: string }
+    Meta:
+      type: object
+      required: [requestId]
+      properties:
+        requestId: { type: string }
+        advertencias:
+          type: array
+          items: { type: string }
+    Fila:
+      type: object
+      description: Una solución de la consulta; cada clave es una variable SPARQL.
+      additionalProperties:
+        type: [string, number, boolean, 'null']
+    JsonLd:
+      description: Documento JSON-LD expandido (lista de nodos con `@id`).
+      type: array
+      items: { type: object }
+    ResultadosSparql:
+      type: object
+      required: [head]
+      properties:
+        head:
+          type: object
+          properties:
+            vars: { type: array, items: { type: string } }
+        results:
+          type: object
+          properties:
+            bindings: { type: array, items: { type: object } }
+        boolean: { type: boolean }
+    Sincronizacion:
+      type: object
+      required: [grafo, triples, recursos, inicio, fin]
+      properties:
+        grafo: { type: string, format: uri }
+        triples: { type: integer }
+        recursos:
+          type: object
+          properties:
+            tickets: { type: integer }
+            clientes: { type: integer }
+            proveedores: { type: integer }
+            activos: { type: integer }
+            servicios: { type: integer }
+            garantias: { type: integer }
+        inferencias:
+          type: object
+          properties:
+            solicitudesDeGarantia: { type: integer }
+        inicio: { type: string, format: date-time }
+        fin: { type: string, format: date-time }
+        duracionMs: { type: integer }
+    Contexto:
+      type: object
+      required: [ticket, activo, garantia, otrosTicketsAbiertosDelActivo, fuente, degradado]
+      properties:
+        ticket:
+          type: object
+          properties:
+            uri: { type: string, format: uri }
+            titulo: { type: string }
+            estado: { type: string }
+            registrado: { type: string }
+            clases: { type: array, items: { type: string } }
+        activo:
+          type: [object, 'null']
+          properties:
+            uri: { type: string, format: uri }
+            serie: { type: string }
+            marca: { type: string }
+            modelo: { type: string }
+            cliente: { type: [string, 'null'] }
+            proveedor: { type: [string, 'null'] }
+        garantia:
+          type: [object, 'null']
+          properties:
+            aplica: { type: boolean }
+            uri: { type: [string, 'null'] }
+            vigenteHasta: { type: [string, 'null'] }
+            reclamableA: { type: [string, 'null'], description: Proveedor al que se puede reclamar la garantía. }
+        otrosTicketsAbiertosDelActivo: { type: array, items: { $ref: '#/components/schemas/Fila' } }
+        fuente: { type: string, enum: [grafo, api] }
+        degradado: { type: boolean }
+        advertencia: { type: string }
+    Salud:
+      type: object
+      required: [status, details]
+      properties:
+        status: { type: string, enum: [ok, error] }
+        details:
+          type: object
+          properties:
+            almacenRdf:
+              type: object
+              properties:
+                status: { type: string, enum: [up, down] }
+                latenciaMs: { type: integer }
+            circuito:
+              type: object
+              properties:
+                estado: { type: string, enum: [cerrado, abierto, semiabierto] }
+                ultimaFalla: { type: [string, 'null'] }

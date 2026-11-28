@@ -1,0 +1,53 @@
+<!--
+  Decodificadores DANYRIS (Wazuh 4.14). Se montan en /var/ossec/etc/decoders/.
+  Keycloak escribe sus eventos (inicio de sesión, errores, cambios administrativos) en texto con el
+  formato "fecha nivel [org.keycloak.events] clave="valor", …". Los decodificadores hermanos (mismo
+  nombre y mismo padre) extraen cada campo por separado, porque no todos los eventos los tienen.
+  El gateway, el servicio de tickets, el proxy de Keycloak y PostgreSQL escriben JSON: los decodifica
+  el decodificador JSON integrado de Wazuh.
+-->
+<decoder name="danyris-keycloak">
+  <prematch type="pcre2">\[org\.keycloak\.events\] </prematch>
+</decoder>
+
+<decoder name="danyris-keycloak-campos">
+  <parent>danyris-keycloak</parent>
+  <regex type="pcre2">(?:type|operationType)="(\w+)"</regex>
+  <order>evento</order>
+</decoder>
+
+<decoder name="danyris-keycloak-campos">
+  <parent>danyris-keycloak</parent>
+  <regex type="pcre2">realmName="([^"]*)"</regex>
+  <order>realm</order>
+</decoder>
+
+<decoder name="danyris-keycloak-campos">
+  <parent>danyris-keycloak</parent>
+  <regex type="pcre2">clientId="([^"]*)"</regex>
+  <order>cliente</order>
+</decoder>
+
+<decoder name="danyris-keycloak-campos">
+  <parent>danyris-keycloak</parent>
+  <regex type="pcre2">ipAddress="([^"]*)"</regex>
+  <order>srcip</order>
+</decoder>
+
+<decoder name="danyris-keycloak-campos">
+  <parent>danyris-keycloak</parent>
+  <regex type="pcre2"> error="([^"]*)"</regex>
+  <order>error</order>
+</decoder>
+
+<decoder name="danyris-keycloak-campos">
+  <parent>danyris-keycloak</parent>
+  <regex type="pcre2">username="([^"]*)"</regex>
+  <order>dstuser</order>
+</decoder>
+
+<decoder name="danyris-keycloak-campos">
+  <parent>danyris-keycloak</parent>
+  <regex type="pcre2">resourceType="([^"]*)"</regex>
+  <order>recurso</order>
+</decoder>

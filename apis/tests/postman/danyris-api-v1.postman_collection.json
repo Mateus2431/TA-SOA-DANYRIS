@@ -1,0 +1,2157 @@
+{
+  "info": {
+    "_postman_id": "8ad2519a-bcca-5c32-bda9-4688824f393e",
+    "name": "Danyris API v1 — pruebas de endpoints e integración",
+    "description": "Recorre la API REST v1 a través del API Gateway (https://localhost:3443): autenticación, aislamiento multiempresa, consulta de activos y garantías, ciclo de vida completo de un ticket vinculado a un equipo (integración Tickets ↔ Clientes y Activos), validaciones, códigos HTTP, carga por lotes y correlación.\n\nRequiere los servicios levantados con datos de demostración. Ejecutar con `npm run test:postman` desde la carpeta apis. Los tokens los obtiene el script desde Keycloak (https://localhost:8443).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "0. Disponibilidad",
+      "item": [
+        {
+          "name": "Salud agregada del gateway",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('gateway y servicios arriba', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().details;",
+                  "  pm.expect(d.tickets.status).to.eql('up');",
+                  "  pm.expect(d['clientes-activos'].status).to.eql('up');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/health",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Autenticación (Keycloak)",
+      "item": [
+        {
+          "name": "Sesión vigente — caja@andina.test",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200: token RS256 de Keycloak aceptado y perfil vigente', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.usuario.email).to.eql('caja@andina.test');",
+                  "  pm.expect(d.token.emisor).to.match(/\\/realms\\/danyris$/);",
+                  "  pm.expect(new Date(d.token.expira) - Date.now()).to.be.below(5 * 60 * 1000 + 5000); // 5 min",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sesion",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sesion"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Sesión vigente — ti@andina.test",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200: token RS256 de Keycloak aceptado y perfil vigente', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.usuario.email).to.eql('ti@andina.test');",
+                  "  pm.expect(d.token.emisor).to.match(/\\/realms\\/danyris$/);",
+                  "  pm.expect(new Date(d.token.expira) - Date.now()).to.be.below(5 * 60 * 1000 + 5000); // 5 min",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAgente}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sesion",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sesion"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Sesión vigente — admin@andina.test",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200: token RS256 de Keycloak aceptado y perfil vigente', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.usuario.email).to.eql('admin@andina.test');",
+                  "  pm.expect(d.token.emisor).to.match(/\\/realms\\/danyris$/);",
+                  "  pm.expect(new Date(d.token.expira) - Date.now()).to.be.below(5 * 60 * 1000 + 5000); // 5 min",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sesion",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sesion"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Sesión vigente — admin@clinica-santarosa.test",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200: token RS256 de Keycloak aceptado y perfil vigente', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.usuario.email).to.eql('admin@clinica-santarosa.test');",
+                  "  pm.expect(d.token.emisor).to.match(/\\/realms\\/danyris$/);",
+                  "  pm.expect(new Date(d.token.expira) - Date.now()).to.be.below(5 * 60 * 1000 + 5000); // 5 min",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenOtraEmpresa}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sesion",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sesion"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Sesión vigente — superadmin@danyris.test",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200: token RS256 de Keycloak aceptado y perfil vigente', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.usuario.email).to.eql('superadmin@danyris.test');",
+                  "  pm.expect(d.token.emisor).to.match(/\\/realms\\/danyris$/);",
+                  "  pm.expect(new Date(d.token.expira) - Date.now()).to.be.below(5 * 60 * 1000 + 5000); // 5 min",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSuperAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sesion",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sesion"
+              ]
+            }
+          }
+        },
+        {
+          "name": "El inicio de sesión no es parte de la API (POST /auth/login → 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401: ninguna ruta de negocio es pública; el ingreso lo hace Keycloak', () => {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  pm.expect(pm.response.json().status).to.eql(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\": \"admin@andina.test\", \"password\": \"cualquiera\"}"
+            }
+          }
+        },
+        {
+          "name": "Token alterado → 401",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Cambia la firma del token del administrador: debe rechazarse",
+                  "const t = pm.environment.get('tokenAdmin').split('.');",
+                  "pm.variables.set('tokenAlterado', `${t[0]}.${t[1]}.firma-alterada`);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  pm.expect(pm.response.json().status).to.eql(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAlterado}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Recurso protegido sin token → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 401 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  const p = pm.response.json();",
+                  "  pm.expect(p).to.include.keys('type','title','status','detail','instance','requestId');",
+                  "  pm.expect(p.status).to.eql(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tickets",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "Los tokens los emite Keycloak (realm danyris, RS256). npm run test:postman los obtiene antes de correr la colección (contraseña + TOTP de cada cuenta demo, con un cliente temporal que se elimina al terminar) y los pasa como variables de entorno."
+    },
+    {
+      "name": "2. Clientes, activos y garantías",
+      "item": [
+        {
+          "name": "Equipos de mi empresa",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con equipos solo del RUC del usuario', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.length).to.be.above(0);",
+                  "  d.forEach(a => pm.expect(a.clienteRuc).to.eql(pm.collectionVariables.get('rucAndina')));",
+                  "  const enGarantia = d.find(a => a.serie === 'HP-M404-7X2K91') || d[0];",
+                  "  pm.collectionVariables.set('serie', enGarantia.serie);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/clientes/{{rucAndina}}/activos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "clientes",
+                "{{rucAndina}}",
+                "activos"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Consultar garantía del equipo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con vigencia calculada', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d).to.include.keys('enGarantia','fechaInicio','fechaFin','diasRestantes');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/activos/{{serie}}/garantia",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "activos",
+                "{{serie}}",
+                "garantia"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Relación proveedor → equipos (solo los de mi RUC)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 y todos los equipos son de mi empresa', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.every(a => a.clienteRuc === pm.collectionVariables.get('rucAndina'))).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/proveedores/20100123456/activos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "proveedores",
+                "20100123456",
+                "activos"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Relación equipo → garantías (colección)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con las garantías del equipo', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.every(g => g.activoSerie === pm.variables.get('serie'))).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/activos/{{serie}}/garantias",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "activos",
+                "{{serie}}",
+                "garantias"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Equipo de otra empresa → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 404 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  const p = pm.response.json();",
+                  "  pm.expect(p).to.include.keys('type','title','status','detail','instance','requestId');",
+                  "  pm.expect(p.status).to.eql(404);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenOtraEmpresa}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/activos/{{serie}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "activos",
+                "{{serie}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Crear equipo sin ser super-admi → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  const p = pm.response.json();",
+                  "  pm.expect(p).to.include.keys('type','title','status','detail','instance','requestId');",
+                  "  pm.expect(p.status).to.eql(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/activos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "activos"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"serie\": \"X-1\",\n  \"tipo\": \"LAPTOP\",\n  \"marca\": \"HP\",\n  \"modelo\": \"240 G9\",\n  \"clienteRuc\": \"{{rucAndina}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Listado paginado de clientes (super-admi)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con metadatos de paginación', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const r = pm.response.json();",
+                  "  pm.expect(r.data.length).to.be.at.most(3);",
+                  "  pm.expect(r.meta).to.include.keys('page','limit','total','totalPages');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSuperAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/clientes?page=1&limit=3",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "clientes"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "3"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Ciclo de vida de un ticket (integración entre servicios)",
+      "item": [
+        {
+          "name": "Registrar ticket vinculado a un equipo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 + Location y estado inicial', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Location')).to.match(/\\/api\\/v1\\/tickets\\/\\d+$/);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.status).to.eql('no iniciado');",
+                  "  pm.expect(d.activoSerie).to.eql(pm.collectionVariables.get('serie'));",
+                  "  pm.collectionVariables.set('ticketId', d.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"La impresora atasca el papel\",\n  \"description\": \"Desde hoy la impresora de caja atasca cada hoja.\",\n  \"tipo\": \"incidencia\",\n  \"prioridad\": \"alta\",\n  \"categoria\": \"hardware\",\n  \"activoSerie\": \"{{serie}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Detalle enriquecido con la garantía del equipo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('el Servicio de Tickets consultó al de Clientes y Activos', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.garantia).to.not.be.null;",
+                  "  pm.expect(d.garantia.recurso.id).to.eql(pm.collectionVariables.get('serie'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Datos inválidos → 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 400 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  const p = pm.response.json();",
+                  "  pm.expect(p).to.include.keys('type','title','status','detail','instance','requestId');",
+                  "  pm.expect(p.status).to.eql(400);",
+                  "});",
+                  "pm.test('detalle por campo', () => pm.expect(pm.response.json().errors.map(e => e.campo)).to.include('title'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"x\",\n  \"prioridad\": \"urgentisima\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Saltar estados → 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 409 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  const p = pm.response.json();",
+                  "  pm.expect(p).to.include.keys('type','title','status','detail','instance','requestId');",
+                  "  pm.expect(p.status).to.eql(409);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/estado",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "estado"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"resuelto\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Agentes TI de la empresa",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const ag = pm.response.json().data.find(u => u.email === 'ti@andina.test');",
+                  "pm.collectionVariables.set('agenteId', ag.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/usuarios?role=ti",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "usuarios"
+              ],
+              "query": [
+                {
+                  "key": "role",
+                  "value": "ti"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Asignar agente (solo admin)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// assignedToId debe viajar como número",
+                  "const b = JSON.parse(pm.request.body.raw.replace('\"{{agenteId}}\"', pm.collectionVariables.get('agenteId')));",
+                  "pm.request.body.raw = JSON.stringify(b);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 y estado asignado', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.status).to.eql('asignado'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/asignacion",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "asignacion"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignedToId\": \"{{agenteId}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Definir SLA del ticket (PUT /sla, solo admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con el SLA como recurso propio', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.totalMinutos).to.eql(480);",
+                  "  pm.expect(d.semaforo).to.eql('verde');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/sla",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "sla"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"totalMinutos\": 480\n}"
+            }
+          }
+        },
+        {
+          "name": "Consultar SLA (GET /sla) y verlo de solo lectura en el ticket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con plazos y semáforo', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data).to.include.keys('inicio','vencimiento','semaforo');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/sla",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "sla"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Agente inicia la atención",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 en proceso', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.status).to.eql('en proceso'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAgente}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/estado",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "estado"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"en proceso\",\n  \"mensaje\": \"Reviso el equipo en sitio.\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Registrar adjunto (POST /tickets/{id}/adjuntos)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 + Location del archivo', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d[0].tipo).to.eql('application/pdf');",
+                  "  pm.expect(pm.response.headers.get('Location')).to.eql(d[0].url);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAgente}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/adjuntos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "adjuntos"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "archivos",
+                  "type": "file",
+                  "src": "tests/postman/fixtures/evidencia-diagnostico.pdf"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Listar adjuntos del ticket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con el adjunto del agente', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.some(a => a.origen === 'adjunto')).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/adjuntos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "adjuntos"
+              ]
+            }
+          }
+        },
+        {
+          "name": "El solicitante no cambia estados → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  const p = pm.response.json();",
+                  "  pm.expect(p).to.include.keys('type','title','status','detail','instance','requestId');",
+                  "  pm.expect(p.status).to.eql(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/estado",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "estado"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"resuelto\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Agente resuelve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 resuelto', () => pm.expect(pm.response.json().data.status).to.eql('resuelto'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAgente}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/estado",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "estado"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"resuelto\",\n  \"mensaje\": \"Se reemplazó el rodillo de arrastre.\"\n}"
+            }
+          }
+        },
+        {
+          "name": "El agente intenta completar con PATCH /estado → 409 (solo se completa con la conformidad)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 409 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  const p = pm.response.json();",
+                  "  pm.expect(p).to.include.keys('type','title','status','detail','instance','requestId');",
+                  "  pm.expect(p.status).to.eql(409);",
+                  "  pm.expect(p.detail).to.include('conformidad');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAgente}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/estado",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "estado"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"completado\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Solicitante da conformidad → el ticket queda completado (una sola operación)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 y completado con conformidad registrada', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.status).to.eql('completado');",
+                  "  pm.expect(d.confirmadoPorUsuario).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/conformidad",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "conformidad"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conforme\": true,\n  \"mensaje\": \"Funciona correctamente.\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Historial del ticket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('registra cada transición con responsable', () => {",
+                  "  const estados = pm.response.json().data.map(h => h.statusNuevo).filter(Boolean);",
+                  "  ['asignado','en proceso','resuelto','completado'].forEach(e => pm.expect(estados).to.include(e));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}/historial",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}",
+                "historial"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Ticket de otra empresa → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 404 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  const p = pm.response.json();",
+                  "  pm.expect(p).to.include.keys('type','title','status','detail','instance','requestId');",
+                  "  pm.expect(p.status).to.eql(404);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenOtraEmpresa}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets/{{ticketId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets",
+                "{{ticketId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filtros y paginación",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('solo completados, máx. 5', () => {",
+                  "  const r = pm.response.json();",
+                  "  pm.expect(r.data.length).to.be.at.most(5);",
+                  "  r.data.forEach(t => pm.expect(t.status).to.eql('completado'));",
+                  "  pm.expect(r.meta.total).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets?status=completado&page=1&limit=5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "completado"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "5"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Marcar como leídas las notificaciones de un ticket (PATCH /notificaciones?ticketId=)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con el resultado de la actualización masiva', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.read).to.be.true;",
+                  "  pm.expect(Number(d.ticketId)).to.eql(Number(pm.collectionVariables.get('ticketId')));",
+                  "  pm.expect(d).to.include.keys('actualizadas','noLeidas');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/notificaciones?ticketId={{ticketId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notificaciones"
+              ],
+              "query": [
+                {
+                  "key": "ticketId",
+                  "value": "{{ticketId}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"read\": true\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Carga por lotes",
+      "item": [
+        {
+          "name": "Plantilla CSV de activos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 text/csv', () => { pm.response.to.have.status(200); pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSuperAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/importaciones/plantillas/activos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "importaciones",
+                "plantillas",
+                "activos"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Perfilar la fuente antes de importar (no guarda nada)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con hallazgos de incompatibilidad', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.veredicto).to.eql('no-apto');",
+                  "  pm.expect(d.hallazgos.map(h => h.tipo)).to.include('referencia-inexistente');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSuperAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/importaciones/perfiles",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "importaciones",
+                "perfiles"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "tipo",
+                  "value": "activos",
+                  "type": "text"
+                },
+                {
+                  "key": "archivo",
+                  "type": "file",
+                  "src": "clientes-activos-service/test/fixtures/activos-ferreteria.csv"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Importar activos (CSV con filas inválidas)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 Accepted + Location', () => {",
+                  "  pm.response.to.have.status(202);",
+                  "  pm.expect(pm.response.headers.get('Location')).to.include('/api/v1/importaciones/');",
+                  "  pm.collectionVariables.set('importacionId', pm.response.json().data.id);",
+                  "  pm.collectionVariables.set('intentos', 0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSuperAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/importaciones",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "importaciones"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "tipo",
+                  "value": "activos",
+                  "type": "text"
+                },
+                {
+                  "key": "archivo",
+                  "type": "file",
+                  "src": "clientes-activos-service/test/fixtures/activos-ferreteria.csv"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Resultado de la importación",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = pm.response.json().data;",
+                  "const n = Number(pm.collectionVariables.get('intentos')) + 1;",
+                  "if (!['COMPLETADA','FALLIDA'].includes(d.estado) && n < 10) {",
+                  "  pm.collectionVariables.set('intentos', n);",
+                  "  setTimeout(() => {}, 300);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "} else {",
+                  "  pm.test('completada con reporte de filas rechazadas', () => {",
+                  "    pm.expect(d.estado).to.eql('COMPLETADA');",
+                  "    pm.expect(d.rechazadas).to.be.above(0);",
+                  "    d.errores.forEach(e => pm.expect(e).to.include.keys('fila','mensaje'));",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSuperAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/importaciones/{{importacionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "importaciones",
+                "{{importacionId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Importar sin ser super-admi → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  const p = pm.response.json();",
+                  "  pm.expect(p).to.include.keys('type','title','status','detail','instance','requestId');",
+                  "  pm.expect(p.status).to.eql(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/importaciones",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "importaciones"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "tipo",
+                  "value": "activos",
+                  "type": "text"
+                },
+                {
+                  "key": "archivo",
+                  "type": "file",
+                  "src": "clientes-activos-service/test/fixtures/activos-ferreteria.csv"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Gateway",
+      "item": [
+        {
+          "name": "Recurso inexistente → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 404 en formato RFC 9457', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  const p = pm.response.json();",
+                  "  pm.expect(p).to.include.keys('type','title','status','detail','instance','requestId');",
+                  "  pm.expect(p.status).to.eql(404);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/facturas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "facturas"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Correlación X-Request-Id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('el id de correlación vuelve en la respuesta', () => {",
+                  "  pm.expect(pm.response.headers.get('X-Request-Id')).to.eql('demo-postman-001');",
+                  "  pm.expect(pm.response.json().meta.requestId).to.eql('demo-postman-001');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              },
+              {
+                "key": "X-Request-Id",
+                "value": "demo-postman-001"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets?limit=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cabeceras RateLimit (borrador IETF vigente)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('RateLimit-Policy con cuota y ventana; RateLimit con restantes', () => {",
+                  "  pm.expect(pm.response.headers.get('RateLimit-Policy')).to.match(/q=100; w=60/);",
+                  "  pm.expect(pm.response.headers.get('RateLimit')).to.match(/r=\\d+; t=\\d+/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tickets?limit=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tickets"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "1"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Grafo de conocimiento (RDF / SPARQL)",
+      "item": [
+        {
+          "name": "Un usuario no puede sincronizar el grafo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/semantica/sincronizaciones",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "semantica",
+                "sincronizaciones"
+              ]
+            }
+          }
+        },
+        {
+          "name": "El administrador sincroniza el grafo de su empresa",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 con el grafo de la empresa y las inferencias', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.grafo).to.match(/^https:\\/\\/danyris\\.test\\/grafos\\/empresas\\/\\d+$/);",
+                  "  pm.expect(d.triples).to.be.above(50);",
+                  "  pm.expect(d.recursos.tickets).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/semantica/sincronizaciones",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "semantica",
+                "sincronizaciones"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Buscar por concepto: reclamo ≡ incidencia",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('resuelve equivalencias de la ontología', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.clases.map(c => c.uri)).to.include('https://danyris.test/ontologia#Incidencia');",
+                  "  pm.expect(d.tickets.length).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAgente}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/semantica/tickets?concepto=reclamo",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "semantica",
+                "tickets"
+              ],
+              "query": [
+                {
+                  "key": "concepto",
+                  "value": "reclamo"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Incidencias reclamables al proveedor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con el proveedor de cada caso', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.response.json().data.forEach(f => pm.expect(f.garantia).to.match(/garantias/));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/semantica/garantias/reclamables",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "semantica",
+                "garantias",
+                "reclamables"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Recurso en Turtle (Linked Data)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('text/turtle con la URI del activo', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('text/turtle');",
+                  "  pm.expect(pm.response.text()).to.include('https://danyris.test/activos/');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenSolicitante}}"
+              },
+              {
+                "key": "Accept",
+                "value": "text/turtle"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/semantica/recursos?uri=https://danyris.test/activos/{{serie}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "semantica",
+                "recursos"
+              ],
+              "query": [
+                {
+                  "key": "uri",
+                  "value": "https://danyris.test/activos/{{serie}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "SPARQL: no se puede leer el grafo de otra empresa",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 si la consulta usa FROM', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tokenAdmin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/semantica/consultas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "semantica",
+                "consultas"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"consulta\": \"SELECT * FROM <https://danyris.test/grafos/empresas/3> WHERE { ?s ?p ?o }\"}"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "rucAndina",
+      "value": "20512345678"
+    },
+    {
+      "key": "serie",
+      "value": ""
+    },
+    {
+      "key": "ticketId",
+      "value": ""
+    },
+    {
+      "key": "agenteId",
+      "value": ""
+    },
+    {
+      "key": "importacionId",
+      "value": ""
+    },
+    {
+      "key": "intentos",
+      "value": "0"
+    }
+  ]
+}

@@ -1,0 +1,232 @@
+<!--
+  Reglas DANYRIS (Wazuh 4.14) — apartado 7.6.4 y pruebas de la Tabla 43 del plan de seguridad.
+  Se montan en /var/ossec/etc/rules/. Identificadores 100100-100199.
+
+  Nota de diseño: Wazuh ordena las reglas raíz por nivel y evalúa primero las de mayor nivel. Las reglas
+  base de cada origen tienen nivel 3 con noalert="1" para evaluarse antes que la regla genérica 1002
+  (nivel 2, "error/failed/denied…") sin generar una alerta por cada línea de registro.
+
+  Niveles: 3 informativo · 5-7 evento de seguridad aislado · 10 patrón de ataque · 12-13 incidente.
+-->
+
+<!-- ═══ API Gateway: registro de accesos (JSON) ═══ -->
+<group name="danyris,gateway,">
+  <rule id="100100" level="3" noalert="1">
+    <decoded_as>json</decoded_as>
+    <field name="componente">^gateway$</field>
+    <description>DANYRIS gateway: solicitud registrada</description>
+  </rule>
+
+  <rule id="100101" level="5">
+    <if_sid>100100</if_sid>
+    <field name="estado">^401$</field>
+    <description>DANYRIS: solicitud sin token válido desde $(ip) a $(ruta)</description>
+    <group>authentication_failed,pci_dss_10.2.4,gdpr_IV_35.7.d,</group>
+  </rule>
+
+  <rule id="100102" level="5">
+    <if_sid>100100</if_sid>
+    <field name="estado">^403$</field>
+    <description>DANYRIS: acceso denegado a $(ruta) (usuario $(usuarioId))</description>
+    <group>access_denied,pci_dss_10.2.4,</group>
+  </rule>
+
+  <rule id="100103" level="6">
+    <if_sid>100100</if_sid>
+    <field name="estado">^429$</field>
+    <description>DANYRIS: límite de 100 solicitudes por minuto superado desde $(ip)</description>
+    <group>rate_limit,</group>
+  </rule>
+
+  <rule id="100104" level="10" frequency="10" timeframe="60">
+    <if_matched_sid>100101</if_matched_sid>
+    <same_field>ip</same_field>
+    <description>DANYRIS: 10 solicitudes sin token válido en 60 s desde $(ip) (tokens robados, vencidos o fuerza bruta)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failures,pci_dss_11.4,</group>
+  </rule>
+
+  <rule id="100105" level="10" frequency="5" timeframe="60">
+    <if_matched_sid>100102</if_matched_sid>
+    <same_field>usuarioId</same_field>
+    <description>DANYRIS: 5 accesos denegados en 60 s para el usuario $(usuarioId) (intento de escalar privilegios)</description>
+    <mitre><id>T1078</id></mitre>
+    <group>access_denied,</group>
+  </rule>
+
+  <rule id="100106" level="10" frequency="3" timeframe="120">
+    <if_matched_sid>100103</if_matched_sid>
+    <same_field>ip</same_field>
+    <description>DANYRIS: ráfaga sostenida desde $(ip): el límite de solicitudes se superó repetidamente (posible denegación de servicio)</description>
+    <mitre><id>T1499</id></mitre>
+    <group>rate_limit,</group>
+  </rule>
+
+  <rule id="100107" level="12">
+    <if_sid>100100</if_sid>
+    <field name="estado">^409$</field>
+    <field name="metodo">^GET$</field>
+    <field name="ruta">/adjuntos/</field>
+    <description>DANYRIS: descarga bloqueada de un adjunto alterado ($(ruta))</description>
+    <group>integrity,</group>
+  </rule>
+
+  <rule id="100108" level="7">
+    <if_sid>100100</if_sid>
+    <field name="estado">^5\d\d$</field>
+    <description>DANYRIS: error del servidor $(estado) en $(ruta) (servicio $(destino))</description>
+    <group>service_availability,</group>
+  </rule>
+</group>
+
+<!-- ═══ Servicio de Tickets: eventos de seguridad (JSON) ═══ -->
+<group name="danyris,tickets,">
+  <rule id="100110" level="3" noalert="1">
+    <decoded_as>json</decoded_as>
+    <field name="componente">^tickets-service$</field>
+    <description>DANYRIS tickets: evento de seguridad</description>
+  </rule>
+
+  <rule id="100111" level="12">
+    <if_sid>100110</if_sid>
+    <field name="evento">^malware-detectado$</field>
+    <description>DANYRIS: malware en un adjunto rechazado ($(archivo): $(firma)) — usuario $(usuarioId), ticket $(ticketId)</description>
+    <mitre><id>T1204</id></mitre>
+    <group>virus,malware,</group>
+  </rule>
+
+  <rule id="100112" level="12">
+    <if_sid>100110</if_sid>
+    <field name="evento">^integridad-adjunto$</field>
+    <description>DANYRIS: el SHA-512 del adjunto $(archivo) no coincide (archivo modificado fuera de la aplicación)</description>
+    <mitre><id>T1565.001</id></mitre>
+    <group>integrity,</group>
+  </rule>
+
+  <rule id="100113" level="8">
+    <if_sid>100110</if_sid>
+    <field name="evento">^antivirus-no-disponible$</field>
+    <description>DANYRIS: el antivirus no respondió; la carga de adjuntos se rechaza ($(motivo))</description>
+    <group>service_availability,</group>
+  </rule>
+</group>
+
+<!-- ═══ Keycloak: eventos de inicio de sesión y de administración (texto) ═══ -->
+<group name="danyris,keycloak,">
+  <rule id="100120" level="3" noalert="1">
+    <decoded_as>danyris-keycloak</decoded_as>
+    <description>DANYRIS Keycloak: evento</description>
+  </rule>
+
+  <rule id="100121" level="3">
+    <if_sid>100120</if_sid>
+    <field name="evento">^LOGIN$</field>
+    <description>DANYRIS: inicio de sesión de $(dstuser) en el realm $(realm) desde $(srcip)</description>
+    <group>authentication_success,pci_dss_10.2.5,</group>
+  </rule>
+
+  <rule id="100122" level="5">
+    <if_sid>100120</if_sid>
+    <field name="evento">^LOGIN_ERROR$</field>
+    <description>DANYRIS: inicio de sesión fallido de $(dstuser) desde $(srcip) ($(error))</description>
+    <group>authentication_failed,pci_dss_10.2.4,gdpr_IV_35.7.d,</group>
+  </rule>
+
+  <rule id="100123" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>100122</if_matched_sid>
+    <same_srcip />
+    <description>DANYRIS: 5 inicios de sesión fallidos en 2 min desde $(srcip) (fuerza bruta)</description>
+    <mitre><id>T1110.001</id></mitre>
+    <group>authentication_failures,pci_dss_11.4,</group>
+  </rule>
+
+  <rule id="100124" level="10">
+    <if_sid>100120</if_sid>
+    <field name="error">^user_temporarily_disabled$</field>
+    <description>DANYRIS: la cuenta $(dstuser) está bloqueada temporalmente por fuerza bruta y se sigue intentando</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failures,</group>
+  </rule>
+
+  <rule id="100125" level="10">
+    <if_sid>100120</if_sid>
+    <field name="evento">^USER_DISABLED_BY_TEMPORARY_LOCKOUT$</field>
+    <description>DANYRIS: Keycloak bloqueó temporalmente una cuenta por intentos fallidos</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failures,</group>
+  </rule>
+
+  <rule id="100126" level="8">
+    <if_sid>100122</if_sid>
+    <field name="realm">^master$</field>
+    <description>DANYRIS: inicio de sesión fallido en el realm de administración de Keycloak desde $(srcip)</description>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <rule id="100127" level="6">
+    <if_sid>100120</if_sid>
+    <field name="evento">^CREATE$|^UPDATE$|^DELETE$|^ACTION$</field>
+    <field name="recurso">^USER$|^REALM_ROLE_MAPPING$|^CLIENT$|^REALM$|^AUTH_FLOW$|^COMPONENT$|^USER_LOGIN_FAILURE$</field>
+    <description>DANYRIS: cambio administrativo en Keycloak ($(evento) $(recurso) en $(realm))</description>
+    <group>account_changed,pci_dss_10.2.7,</group>
+  </rule>
+</group>
+
+<!-- ═══ Proxy público de Keycloak: intentos de llegar a la administración (JSON) ═══ -->
+<group name="danyris,keycloak,">
+  <rule id="100140" level="3" noalert="1">
+    <decoded_as>json</decoded_as>
+    <field name="componente">^keycloak-proxy$</field>
+    <description>DANYRIS proxy de Keycloak: evento</description>
+  </rule>
+
+  <rule id="100141" level="8">
+    <if_sid>100140</if_sid>
+    <field name="evento">^ruta-bloqueada$</field>
+    <description>DANYRIS: intento de acceder a la administración de Keycloak desde la red de usuarios ($(ip) → $(ruta))</description>
+    <group>access_denied,</group>
+  </rule>
+
+  <rule id="100142" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>100141</if_matched_sid>
+    <same_field>ip</same_field>
+    <description>DANYRIS: reconocimiento de la consola de administración de Keycloak desde $(ip)</description>
+    <mitre><id>T1595</id></mitre>
+    <group>recon,</group>
+  </rule>
+</group>
+
+<!-- ═══ PostgreSQL de tickets: historial de auditoría inmutable (jsonlog) ═══ -->
+<group name="danyris,postgresql,">
+  <rule id="100130" level="3" noalert="1">
+    <decoded_as>json</decoded_as>
+    <field name="dbname">^tickets_db$</field>
+    <description>DANYRIS PostgreSQL: registro de tickets_db</description>
+  </rule>
+
+  <rule id="100131" level="12">
+    <if_sid>100130</if_sid>
+    <field name="error_severity">^ERROR$</field>
+    <field name="message">^DANYRIS-AUDITORIA: el historial de auditoria es inmutable</field>
+    <description>DANYRIS: intento de modificar o borrar el historial de auditoría con la cuenta $(user)</description>
+    <mitre><id>T1070</id></mitre>
+    <group>audit_tampering,pci_dss_10.5.2,</group>
+  </rule>
+
+  <rule id="100132" level="5">
+    <if_sid>100130</if_sid>
+    <field name="error_severity">^WARNING$</field>
+    <field name="message">^DANYRIS-AUDITORIA: \.+ vaciada por el reinicio de la demostracion</field>
+    <description>DANYRIS: historial vaciado por el reinicio de la demostración (cuenta $(user))</description>
+    <group>audit_tampering,</group>
+  </rule>
+
+  <rule id="100133" level="13">
+    <if_sid>100130</if_sid>
+    <field name="error_severity">^LOG$</field>
+    <field name="message" type="pcre2">(?is)^statement:.*(DISABLE\s+TRIGGER|DROP\s+TRIGGER\s+(IF\s+EXISTS\s+)?historial_inmutable|DROP\s+FUNCTION\s+(IF\s+EXISTS\s+)?danyris_historial_inmutable)</field>
+    <description>DANYRIS: intento de desactivar la protección del historial de auditoría (cuenta $(user))</description>
+    <mitre><id>T1562</id></mitre>
+    <group>audit_tampering,pci_dss_10.5.2,</group>
+  </rule>
+</group>

@@ -1,0 +1,117 @@
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+# Ontología DANYRIS (Avance 8): vocabulario del dominio de soporte técnico, garantías y activos.
+# Espacio de nombres: https://danyris.test/ontologia#   ·   Recursos: https://danyris.test/{coleccion}/{id}
+# Las URI de los recursos siguen el mismo árbol que la API REST (/tickets/{id}, /activos/{serie}, ...).
+# Alineada con schema.org, FOAF, Dublin Core y SKOS para que otros sistemas entiendan los datos.
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+@prefix dny:    <https://danyris.test/ontologia#> .
+@prefix dnyc:   <https://danyris.test/ontologia/conceptos/> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos:   <http://www.w3.org/2004/02/skos/core#> .
+@prefix schema: <https://schema.org/> .
+@prefix foaf:   <http://xmlns.com/foaf/0.1/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+<https://danyris.test/ontologia>
+    a owl:Ontology ;
+    rdfs:label "Ontología del sistema de tickets DANYRIS"@es ;
+    dcterms:description "Tickets de soporte, activos vendidos, servicios, garantías, clientes y proveedores de Soluciones Tecnológicas Danyris S.A.C. (datos ficticios de laboratorio)."@es ;
+    owl:versionInfo "1.0.0" ;
+    dcterms:created "2026-11-16"^^xsd:date .
+
+# ── Organizaciones y personas ───────────────────────────────────────────────────────────────
+dny:Organizacion a owl:Class ; rdfs:subClassOf schema:Organization ; rdfs:label "Organización"@es .
+dny:Empresa a owl:Class ; rdfs:subClassOf dny:Organizacion ;
+    rdfs:label "Empresa"@es ; rdfs:comment "Empresa usuaria del sistema de tickets (inquilino); se identifica por su RUC."@es .
+dny:Cliente a owl:Class ; rdfs:subClassOf dny:Organizacion ;
+    rdfs:label "Cliente"@es ; rdfs:comment "Organización que compró equipos o servicios a Danyris."@es .
+dny:Proveedor a owl:Class ; rdfs:subClassOf dny:Organizacion ;
+    rdfs:label "Proveedor"@es ; rdfs:comment "Mayorista o fabricante que suministró el equipo y responde por su garantía."@es .
+dny:Usuario a owl:Class ; rdfs:subClassOf foaf:Person ; rdfs:label "Usuario"@es .
+
+# ── Activos, servicios y garantías ──────────────────────────────────────────────────────────
+dny:Activo a owl:Class ; rdfs:subClassOf schema:Product ;
+    rdfs:label "Activo"@es ; skos:altLabel "equipo"@es , "bien"@es ;
+    rdfs:comment "Equipo vendido a un cliente, identificado por su número de serie."@es .
+dny:Servicio a owl:Class ; rdfs:subClassOf schema:Service ; rdfs:label "Servicio"@es ;
+    rdfs:comment "Servicio contratado por un cliente (desarrollo web, soporte, redes…)."@es .
+dny:Garantia a owl:Class ; rdfs:subClassOf schema:WarrantyPromise ; rdfs:label "Garantía"@es ;
+    rdfs:comment "Cobertura de un activo o servicio durante un periodo."@es .
+
+# ── Tickets y su taxonomía (con términos equivalentes de los clientes) ──────────────────────
+dny:Ticket a owl:Class ; rdfs:label "Ticket"@es ;
+    skos:altLabel "solicitud de soporte"@es ;
+    rdfs:comment "Solicitud de atención registrada por un usuario de una empresa."@es .
+dny:Incidencia a owl:Class ; rdfs:subClassOf dny:Ticket ;
+    rdfs:label "Incidencia"@es ; skos:altLabel "falla"@es , "avería"@es , "problema"@es ;
+    rdfs:comment "Algo dejó de funcionar o funciona mal."@es .
+dny:Requerimiento a owl:Class ; rdfs:subClassOf dny:Ticket ;
+    rdfs:label "Requerimiento"@es ; skos:altLabel "pedido"@es , "solicitud de servicio"@es .
+dny:Consulta a owl:Class ; rdfs:subClassOf dny:Ticket ;
+    rdfs:label "Consulta"@es ; skos:altLabel "pregunta"@es , "duda"@es .
+
+# Equivalencias semánticas: cada cliente nombra los tickets a su manera; el grafo los unifica.
+dny:Reclamo a owl:Class ; owl:equivalentClass dny:Incidencia ;
+    rdfs:label "Reclamo"@es ; rdfs:comment "Término de los clientes comerciales para una incidencia."@es .
+dny:Caso a owl:Class ; owl:equivalentClass dny:Ticket ;
+    rdfs:label "Caso"@es ; rdfs:comment "Término de las clínicas para cualquier ticket."@es .
+dny:SolicitudDeGarantia a owl:Class ; rdfs:subClassOf dny:Incidencia ;
+    rdfs:label "Solicitud de garantía"@es ; skos:altLabel "garantía"@es , "reclamo de garantía"@es ;
+    rdfs:comment "Incidencia sobre un activo cuya garantía estaba vigente al registrar el ticket; se puede reclamar al proveedor. Se infiere al sincronizar el grafo."@es .
+
+# ── Propiedades ─────────────────────────────────────────────────────────────────────────────
+dny:ruc a owl:DatatypeProperty , owl:FunctionalProperty ; rdfs:domain dny:Organizacion ; rdfs:range xsd:string ;
+    rdfs:label "RUC"@es ; rdfs:comment "Registro Único de Contribuyentes (11 dígitos)."@es .
+dny:perteneceA a owl:ObjectProperty ; rdfs:domain dny:Ticket ; rdfs:range dny:Empresa ; rdfs:label "pertenece a"@es .
+dny:esCliente a owl:ObjectProperty ; rdfs:domain dny:Empresa ; rdfs:range dny:Cliente ;
+    rdfs:label "es el cliente"@es ; rdfs:comment "Une la empresa usuaria con su ficha de cliente (mismo RUC)."@es .
+dny:sobreActivo a owl:ObjectProperty ; rdfs:domain dny:Ticket ; rdfs:range dny:Activo ; rdfs:label "sobre el activo"@es .
+dny:sobreServicio a owl:ObjectProperty ; rdfs:domain dny:Ticket ; rdfs:range dny:Servicio ; rdfs:label "sobre el servicio"@es .
+dny:cliente a owl:ObjectProperty ; rdfs:range dny:Cliente ; rdfs:label "cliente"@es .
+dny:proveedor a owl:ObjectProperty ; rdfs:domain dny:Activo ; rdfs:range dny:Proveedor ; rdfs:label "proveedor"@es .
+dny:cubre a owl:ObjectProperty ; rdfs:domain dny:Garantia ; rdfs:label "cubre"@es .
+dny:tieneGarantia a owl:ObjectProperty ; owl:inverseOf dny:cubre ; rdfs:range dny:Garantia ; rdfs:label "tiene garantía"@es .
+dny:garantiaAplicable a owl:ObjectProperty ; rdfs:domain dny:SolicitudDeGarantia ; rdfs:range dny:Garantia ;
+    rdfs:label "garantía aplicable"@es ; rdfs:comment "Garantía vigente en la fecha de registro del ticket."@es .
+dny:estado a owl:ObjectProperty ; rdfs:range skos:Concept ; rdfs:label "estado"@es .
+dny:prioridad a owl:ObjectProperty ; rdfs:range skos:Concept ; rdfs:label "prioridad"@es .
+dny:categoria a owl:ObjectProperty ; rdfs:range skos:Concept ; rdfs:label "categoría"@es .
+dny:registradoPor a owl:ObjectProperty ; rdfs:range dny:Usuario ; rdfs:label "registrado por"@es .
+dny:asignadoA a owl:ObjectProperty ; rdfs:range dny:Usuario ; rdfs:label "asignado a"@es .
+dny:registradoEn a owl:DatatypeProperty ; rdfs:range xsd:dateTime ; rdfs:label "registrado en"@es .
+dny:actualizadoEn a owl:DatatypeProperty ; rdfs:range xsd:dateTime ; rdfs:label "actualizado en"@es .
+dny:conformidad a owl:DatatypeProperty ; rdfs:range xsd:boolean ; rdfs:label "conformidad del solicitante"@es .
+dny:fechaVenta a owl:DatatypeProperty ; rdfs:domain dny:Activo ; rdfs:range xsd:date ; rdfs:label "fecha de venta"@es .
+dny:comprobante a owl:DatatypeProperty ; rdfs:domain dny:Activo ; rdfs:range xsd:string ; rdfs:label "comprobante"@es .
+dny:tipoActivo a owl:DatatypeProperty ; rdfs:domain dny:Activo ; rdfs:label "tipo de activo"@es .
+dny:vigenteDesde a owl:DatatypeProperty ; rdfs:range xsd:date ; rdfs:label "vigente desde"@es .
+dny:vigenteHasta a owl:DatatypeProperty ; rdfs:range xsd:date ; rdfs:label "vigente hasta"@es .
+dny:origenGarantia a owl:DatatypeProperty ; rdfs:domain dny:Garantia ; rdfs:label "origen"@es .
+dny:estadoServicio a owl:DatatypeProperty ; rdfs:domain dny:Servicio ; rdfs:label "estado del servicio"@es .
+dny:sincronizadoEn a owl:DatatypeProperty ; rdfs:range xsd:dateTime ; rdfs:label "sincronizado en"@es .
+dny:sincronizadoPor a owl:ObjectProperty ; rdfs:range dny:Usuario ; rdfs:label "sincronizado por"@es .
+
+# ── Vocabularios controlados (SKOS) ─────────────────────────────────────────────────────────
+dnyc:estados a skos:ConceptScheme ; rdfs:label "Estados del ticket"@es .
+dnyc:no-iniciado a skos:Concept ; skos:inScheme dnyc:estados ; skos:prefLabel "no iniciado"@es ; skos:notation "1" .
+dnyc:asignado a skos:Concept ; skos:inScheme dnyc:estados ; skos:prefLabel "asignado"@es ; skos:notation "2" .
+dnyc:en-proceso a skos:Concept ; skos:inScheme dnyc:estados ; skos:prefLabel "en proceso"@es ; skos:notation "3" .
+dnyc:resuelto a skos:Concept ; skos:inScheme dnyc:estados ; skos:prefLabel "resuelto"@es ; skos:notation "4" .
+dnyc:completado a skos:Concept ; skos:inScheme dnyc:estados ; skos:prefLabel "completado"@es ; skos:altLabel "cerrado"@es ; skos:notation "5" .
+
+dnyc:prioridades a skos:ConceptScheme ; rdfs:label "Prioridades"@es .
+dnyc:muy_bajo a skos:Concept ; skos:inScheme dnyc:prioridades ; skos:prefLabel "muy baja"@es ; skos:notation "1" .
+dnyc:bajo a skos:Concept ; skos:inScheme dnyc:prioridades ; skos:prefLabel "baja"@es ; skos:notation "2" .
+dnyc:media a skos:Concept ; skos:inScheme dnyc:prioridades ; skos:prefLabel "media"@es ; skos:notation "3" .
+dnyc:alta a skos:Concept ; skos:inScheme dnyc:prioridades ; skos:prefLabel "alta"@es ; skos:notation "4" .
+dnyc:muy_alta a skos:Concept ; skos:inScheme dnyc:prioridades ; skos:prefLabel "muy alta"@es ; skos:altLabel "urgente"@es ; skos:notation "5" .
+
+dnyc:categorias a skos:ConceptScheme ; rdfs:label "Categorías"@es .
+dnyc:HARDWARE a skos:Concept ; skos:inScheme dnyc:categorias ; skos:prefLabel "hardware"@es .
+dnyc:SOFTWARE a skos:Concept ; skos:inScheme dnyc:categorias ; skos:prefLabel "software"@es .
+dnyc:REDES a skos:Concept ; skos:inScheme dnyc:categorias ; skos:prefLabel "redes"@es ; skos:altLabel "red"@es , "conectividad"@es .
+dnyc:MANTENIMIENTO a skos:Concept ; skos:inScheme dnyc:categorias ; skos:prefLabel "mantenimiento"@es ; skos:altLabel "mantenimiento preventivo"@es .
+dnyc:OTROS a skos:Concept ; skos:inScheme dnyc:categorias ; skos:prefLabel "otros"@es .

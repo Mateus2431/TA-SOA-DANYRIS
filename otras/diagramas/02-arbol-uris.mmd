@@ -1,0 +1,56 @@
+---
+title: Diseño de URI — API REST v1 a través del API Gateway (http://localhost:3000)
+---
+flowchart LR
+  R["/api/v1"]
+  R --> AU["/auth/login<br/><small>POST</small>"]
+  R --> EM["/empresas<br/><small>GET · POST</small>"] --> EMI["/{empresaId}<br/><small>GET · PATCH</small>"]
+  R --> US["/usuarios<br/><small>GET · POST</small>"] --> USI["/{usuarioId}<br/><small>GET · PATCH · DELETE</small>"]
+  R --> TK["/tickets<br/><small>GET ?page&limit&status&prioridad&categoria&tipo&assignedToId&activoSerie&desde&hasta&q&orden · POST</small>"] --> TKI["/{ticketId}<br/><small>GET · PATCH</small>"]
+  TKI --> TE["/estado <small>PATCH</small>"]
+  TKI --> TA["/asignacion <small>PATCH</small>"]
+  TKI --> TC["/conformidad <small>PUT</small>"]
+  TKI --> TS["/sla <small>GET · PUT</small>"]
+  TKI --> TH["/historial <small>GET</small>"]
+  TKI --> TCM["/comentarios <small>POST</small>"]
+  TKI --> TAL["/adjuntos <small>GET · POST multipart</small>"] --> TAD["/{archivo} <small>GET (Repr-Digest SHA-512)</small>"]
+  TKI --> TCO["/constancia <small>GET (firmada ECDSA P-384)</small>"]
+  R --> NO["/notificaciones<br/><small>GET · PATCH ?ticketId=</small>"] --> NOI["/{notificacionId} <small>PATCH</small>"]
+  R --> CL["/clientes<br/><small>GET · POST</small>"] --> CLI["/{ruc}<br/><small>GET · PATCH · DELETE</small>"]
+  CLI --> CLA["/activos <small>GET</small>"]
+  CLI --> CLS["/servicios <small>GET</small>"]
+  R --> PR["/proveedores<br/><small>GET · POST</small>"] --> PRI["/{ruc}<br/><small>GET · PATCH · DELETE</small>"]
+  PRI --> PRA["/activos <small>GET</small>"]
+  R --> AC["/activos<br/><small>GET · POST</small>"] --> ACI["/{serie}<br/><small>GET · PATCH · DELETE</small>"]
+  ACI --> ACGS["/garantias <small>GET (colección)</small>"]
+  ACI --> ACG["/garantia?fecha= <small>GET (calculado)</small>"]
+  R --> SE["/servicios<br/><small>GET · POST</small>"] --> SEI["/{codigo}<br/><small>GET · PATCH · DELETE</small>"]
+  SEI --> SEGS["/garantias <small>GET (colección)</small>"]
+  SEI --> SEG["/garantia?fecha= <small>GET (calculado)</small>"]
+  R --> GA["/garantias<br/><small>GET · POST</small>"] --> GAI["/{garantiaId}<br/><small>GET · PATCH · DELETE</small>"]
+  R --> IM["/importaciones<br/><small>GET · POST (202)</small>"]
+  IM --> IMI["/{importacionId} <small>GET</small>"]
+  IM --> IMP["/plantillas/{tipo} <small>GET text/csv</small>"]
+  IM --> IMF["/perfiles <small>POST (perfil sin guardar)</small>"]
+  R --> SM["/semantica"]
+  SM --> SMO["/ontologia <small>GET Turtle · JSON-LD</small>"]
+  SM --> SMS["/sincronizaciones <small>POST (201)</small>"] --> SMU["/ultima <small>GET</small>"]
+  SM --> SMT["/tickets?concepto=&estado= <small>GET</small>"]
+  SMT --> SMTC["/{ticketId}/contexto <small>GET</small>"]
+  SMT --> SMTS["/{ticketId}/similares <small>GET</small>"]
+  SM --> SMA["/activos/{serie}/historial <small>GET</small>"]
+  SM --> SMG["/garantias/reclamables <small>GET</small>"]
+  SM --> SMP["/proveedores/incidencias <small>GET</small>"]
+  SM --> SME["/estadisticas <small>GET</small>"]
+  SM --> SMR["/recursos?uri= <small>GET Turtle · JSON-LD · N-Triples</small>"]
+  SM --> SMQ["/consultas <small>POST SPARQL SELECT/ASK</small>"]
+  H["/health <small>(sin versión, sin token)</small>"]
+  D["/docs <small>Swagger UI de los tres contratos</small>"]
+  classDef tk fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+  classDef ac fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef se fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef op fill:#f1f5f9,stroke:#64748b,color:#0f172a
+  class AU,EM,EMI,US,USI,TK,TKI,TE,TA,TC,TS,TH,TCM,TAL,TAD,TCO,NO,NOI tk
+  class CL,CLI,CLA,CLS,PR,PRI,PRA,AC,ACI,ACG,ACGS,SE,SEI,SEG,SEGS,GA,GAI,IM,IMI,IMP,IMF ac
+  class SM,SMO,SMS,SMU,SMT,SMTC,SMTS,SMA,SMG,SMP,SME,SMR,SMQ se
+  class R,H,D op
